@@ -2,6 +2,7 @@ import { DECISION_QUESTIONS, decisionAction, parseDecision, scoreShift, type Mod
 import { ReplayCache, idempotencyKey } from '../core/replay.ts';
 import type { Store } from '../core/store.ts';
 import type { Env, Logger } from '../core/types.ts';
+import { truncate } from '../core/text.ts';
 import { scrubContacts } from '../server/collector.ts';
 
 /**
@@ -10,8 +11,11 @@ import { scrubContacts } from '../server/collector.ts';
  * answers act on the feed, and every step can be taken back on /admin/decisions.
  */
 
-/** Enough to tell what a post is, and it keeps the bill small. */
-const MAX_TEXT = 2500;
+/**
+ * Enough to tell what a post is: salary and contacts usually sit at the end, so the limit
+ * must clear the long half of the corpus (2 500 characters cut 39% of posts mid-sentence).
+ */
+const MAX_TEXT = 6000;
 const PARALLEL = 4;
 /** An answer takes under a second. A silent connection stays silent, so a new one is quicker. */
 const REQUEST_MS = 10_000;
@@ -115,6 +119,11 @@ export interface DecideSummary {
   stopped?: number;
 }
 
+/** The text the model sees: contacts cut, and a long post cut at a word boundary. */
+function modelState(lead: { title: string; text: string }): string {
+  return scrubContacts(`${lead.title}\n\n${truncate(lead.text, MAX_TEXT)}`);
+}
+
 const STOP = new Set([401, 402, 403, 429]);
 
 /**
@@ -135,7 +144,7 @@ export function newDecisionReplay(): ReplayCache<ModelDecision | number | undefi
 
 async function askOne(lead: { id: string; title: string; text: string }, deps: DecideDeps): Promise<ModelDecision | number | undefined> {
   const { env } = deps;
-  const state = scrubContacts(`${lead.title}\n\n${lead.text.slice(0, MAX_TEXT)}`);
+  const state = modelState(lead);
   for (;;) {
     const key = deps.keys ? deps.keys.current() : decideKey(env);
     // Every key is parked: report the status that killed the last one without a network call.
@@ -245,7 +254,7 @@ export async function runDecisions(deps: DecideDeps, limit: number): Promise<Dec
       summary.asked++;
       try {
         // The paid call is idempotent: same model + scrubbed payload replays, never re-bills.
-        const payload = scrubContacts(`${lead.title}\n\n${lead.text.slice(0, MAX_TEXT)}`);
+        const payload = modelState(lead);
         const key = idempotencyKey(deps.env.RADAR_DECIDE_MODEL ?? 'model', payload);
         const { value: answer, replayed } = await replay.run(key, () => withRetry(() => askOne(lead, deps)));
         if (replayed) summary.replayed++;
