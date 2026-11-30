@@ -1,9 +1,10 @@
-/**
+﻿/**
  * Builds reports from the store: the live one over the last 30 days (cached for a while)
  * and frozen monthly snapshots, saved once the month is over.
  */
 import type { Store } from '../core/store.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { deriveRecord, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { ratesOf } from './fx.ts';
@@ -40,8 +41,9 @@ let cachedRecordsPeriod: { from: string; to: string } | undefined;
  * The report and its records are kept on disk too. A cold build derives a month of posts and
  * takes minutes (measured 206 s on production with 336k posts), so a restart would otherwise
  * leave every /research visitor waiting for it. The snapshot is served until the fresh build wins.
+ * It is gzipped: the plain JSON was 121 MB, which is both disk and the whole read into a string.
  */
-const SNAPSHOT_FILE = join('data', 'cache', 'live-report.json');
+const SNAPSHOT_FILE = join('data', 'cache', 'live-report.json.gz');
 
 /** Save the built report and records so a restart serves them before the first live build. */
 export function saveLiveSnapshot(dir = '.'): void {
@@ -50,7 +52,8 @@ export function saveLiveSnapshot(dir = '.'): void {
     const file = join(dir, SNAPSHOT_FILE);
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ at: cached.at, report: cached.report, records: cached.records }), 'utf8');
+    const gz = gzipSync(Buffer.from(JSON.stringify({ at: cached.at, report: cached.report, records: cached.records })), { level: 6 });
+    writeFileSync(tmp, gz);
     renameSync(tmp, file);
   } catch {
     // A snapshot is a convenience: a full disk must not break the live report.
@@ -60,7 +63,7 @@ export function saveLiveSnapshot(dir = '.'): void {
 /** Load a snapshot written by saveLiveSnapshot, if it is fresh enough to show. */
 export function loadLiveSnapshot(now: Date = new Date(), dir = '.'): boolean {
   try {
-    const raw = JSON.parse(readFileSync(join(dir, SNAPSHOT_FILE), 'utf8')) as { at?: number; report?: Report; records?: ResearchRecord[] };
+    const raw = JSON.parse(gunzipSync(readFileSync(join(dir, SNAPSHOT_FILE))).toString('utf8')) as { at?: number; report?: Report; records?: ResearchRecord[] };
     if (!raw.at || !raw.report || !Array.isArray(raw.records)) return false;
     if (now.getTime() - raw.at > 26 * 60 * 60_000) return false;
     cached = { at: raw.at, report: raw.report, records: raw.records };
@@ -232,3 +235,4 @@ export function datasetCsv(records: ResearchRecord[], now: Date = new Date()): s
     ].map(csvCell).join(','));
   return `${CSV_COLUMNS.join(',')}\n${rows.join('\n')}\n`;
 }
+
