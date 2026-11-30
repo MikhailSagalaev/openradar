@@ -42,6 +42,7 @@ describe.skipIf(!pgMode)('leads.is_remote_effective', () => {
         );
       }
 
+      // Migration 049 fills new rows from the trigger; older rows are filled by the batch command.
       const mismatched = await pool.query(`SELECT count(*)::int AS n FROM leads l WHERE l.is_remote_effective IS DISTINCT FROM ${OLD_EXPRESSION}`);
       expect(mismatched.rows[0].n).toBe(0);
 
@@ -72,6 +73,35 @@ describe.skipIf(!pgMode)('leads.is_remote_effective', () => {
       await pool.query(`UPDATE leads SET city = 'Удалённо' WHERE id = 'lead-move'`);
       const after = await pool.query(`SELECT is_remote_effective FROM leads WHERE id = 'lead-move'`);
       expect(after.rows[0].is_remote_effective).toBe(true);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('fills rows written before the backfill, and the feed still matches the old expression meanwhile', async () => {
+    const pool = new pg.Pool({ connectionString: url });
+    try {
+      await pool.query(`INSERT INTO sources (id, kind, title) VALUES ('src-remote-test', 'rss', 'test') ON CONFLICT DO NOTHING`);
+      // A row from before 049: no flag yet, exactly like the 372k existing leads.
+      await pool.query(
+        `INSERT INTO leads (id, source_id, external_id, url, title, text, type, state, status, city, workplace_type, is_remote, fingerprint, title_key, is_remote_effective)
+         VALUES ('lead-old', 'src-remote-test', 'lead-old', 'https://example.com/old', 't', 't', 'gig', 'active', 'new', NULL, NULL, false, 'fp-old', 'k-old', NULL)`,
+      );
+      // The feed predicate keeps the old expression for rows the backfill has not reached.
+      const feedPredicate = `(l.is_remote_effective = true OR (l.is_remote_effective IS NULL AND ${OLD_EXPRESSION}))`;
+      const hidden = await pool.query(`SELECT count(*)::int AS n FROM leads l WHERE NOT ${feedPredicate} AND l.id = 'lead-old'`);
+      expect(hidden.rows[0].n).toBe(0);
+
+      const { PostgresStore } = await import('../src/store/postgres.ts');
+      const store = new PostgresStore(url);
+      try {
+        const filled = await store.backfillRemoteEffective(2);
+        expect(filled).toBeGreaterThanOrEqual(1);
+      } finally {
+        await store.close();
+      }
+      const filledRow = await pool.query(`SELECT is_remote_effective FROM leads WHERE id = 'lead-old'`);
+      expect(filledRow.rows[0].is_remote_effective).toBe(true);
     } finally {
       await pool.end();
     }

@@ -824,6 +824,30 @@ export class PostgresStore implements Store {
   }
 
   /** Writes detected model grades onto active leads still lacking one (catalog backfill in safe 500-row batches with throttling). */
+  async backfillRemoteEffective(batchLimit = 5): Promise<number> {
+    let total = 0;
+    for (let i = 0; i < batchLimit; i++) {
+      const res = await this.pool.query(
+        `WITH batch AS (
+           SELECT id FROM leads WHERE is_remote_effective IS NULL LIMIT 2000
+         )
+         UPDATE leads l
+            SET is_remote_effective = (
+              l.is_remote IS TRUE
+              OR l.workplace_type = 'remote'
+              OR l.city ~* '^(онлайн|удал)'
+              OR (COALESCE(l.type, 'gig') <> 'job' AND l.workplace_type IS NULL AND (l.city IS NULL OR btrim(l.city) = ''))
+            )
+           FROM batch WHERE l.id = batch.id`,
+      );
+      const n = res.rowCount ?? 0;
+      total += n;
+      if (n < 2000) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return total;
+  }
+
   async applyGradesFromDecisions(batchLimit = 5): Promise<number> {
     let total = 0;
     for (let i = 0; i < batchLimit; i++) {
@@ -1428,7 +1452,11 @@ export class PostgresStore implements Store {
       // One stored flag (migration 049) instead of the five-branch OR. ParadeDB cannot push a
       // city regex or COALESCE through its index and checks every search candidate against the
       // whole expression as a heap filter: that was ~3 s of a 4.5 s full-text query on 372k rows.
-      conditions.push('is_remote_effective = true');
+      // Rows written before the backfill has reached them still have no flag, so they keep the
+      // old expression until it does: the filter stays correct while the fill runs in batches.
+      conditions.push(
+        `(is_remote_effective = true OR (is_remote_effective IS NULL AND (is_remote = true OR workplace_type = 'remote' OR city ~* '^(онлайн|удал)' OR (COALESCE(type, 'gig') <> 'job' AND workplace_type IS NULL AND (city IS NULL OR btrim(city) = '')))))`,
+      );
     }
     if (options.workplaceType) {
       conditions.push(`workplace_type = $${idx++}`);

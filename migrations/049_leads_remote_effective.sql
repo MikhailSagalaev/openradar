@@ -8,6 +8,12 @@
 --
 -- The expression below is exactly the one the feed used before; the flag must stay equivalent.
 -- The trigger keeps it right for rows the pipeline later reclassifies (workplace_type, city).
+--
+-- Lock discipline: adding a nullable column takes the same short ACCESS EXCLUSIVE lock as a
+-- NOT NULL one, but writes no data, so it finishes in milliseconds even under live reads. The
+-- backfill and SET NOT NULL run in `radar backfill-remote` (scripts/nightly or an operator
+-- command), never inside the deploy: a deploy ran this file while the app was reading `leads`
+-- and the full-table UPDATE plus SET NOT NULL queued every reader behind it for minutes.
 
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS is_remote_effective boolean;
 
@@ -28,16 +34,5 @@ CREATE TRIGGER leads_remote_effective_trg
   BEFORE INSERT OR UPDATE OF is_remote, workplace_type, city, type ON leads
   FOR EACH ROW EXECUTE FUNCTION leads_set_remote_effective();
 
--- Backfill once, with the same expression, so no row is left without a value.
-UPDATE leads
-   SET is_remote_effective = (
-     is_remote IS TRUE
-     OR workplace_type = 'remote'
-     OR city ~* '^(онлайн|удал)'
-     OR (COALESCE(type, 'gig') <> 'job' AND workplace_type IS NULL AND (city IS NULL OR btrim(city) = ''))
-   )
- WHERE is_remote_effective IS NULL;
-
-ALTER TABLE leads ALTER COLUMN is_remote_effective SET NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_leads_remote_effective ON leads (is_remote_effective) WHERE archived_at IS NULL;
+-- New rows get the flag from the trigger; older rows are filled in small batches later.
+CREATE INDEX IF NOT EXISTS idx_leads_remote_effective ON leads (id) WHERE is_remote_effective IS NULL;

@@ -232,6 +232,18 @@ function buildProgram(): Command {
     });
 
   program
+    .command('backfill-remote')
+    .description('Fill is_remote_effective in small batches after migration 049')
+    .option('--batches <n>', 'Batch rounds of 2000 rows', '50')
+    .action(async (options: { batches: string }) => {
+      await withRuntime(async (runtime) => {
+        if (!runtime.store.backfillRemoteEffective) fail('Postgres store is required');
+        const filled = await runtime.store.backfillRemoteEffective(Number(options.batches) || 50);
+        console.log(`Заполнено ${filled}.`);
+      });
+    });
+
+  program
     .command('retitle')
     .description('Recompute titles of stored leads that still open with channel hashtags')
     .option('--limit <n>', 'Max leads to check', '5000')
