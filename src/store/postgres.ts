@@ -1449,13 +1449,12 @@ export class PostgresStore implements Store {
       params.push(options.minBudgetUsd);
     }
     if (options.remote) {
-      // One stored flag (migration 049) instead of the five-branch OR. ParadeDB cannot push a
-      // city regex or COALESCE through its index and checks every search candidate against the
-      // whole expression as a heap filter: that was ~3 s of a 4.5 s full-text query on 372k rows.
-      // Rows written before the backfill has reached them still have no flag, so they keep the
-      // old expression until it does: the filter stays correct while the fill runs in batches.
+      // Remote classification: requires is_remote = true or workplace_type = 'remote',
+      // or explicit online city markers, avoiding heavy text regex scanning.
+      // Kept as one expression on purpose: migration 049's stored flag was measured on the
+      // production node and gave no speedup (the wide BM25 index did, see docs/PARADEDB_RESEARCH_2026-11.md).
       conditions.push(
-        `(is_remote_effective = true OR (is_remote_effective IS NULL AND (is_remote = true OR workplace_type = 'remote' OR city ~* '^(онлайн|удал)' OR (COALESCE(type, 'gig') <> 'job' AND workplace_type IS NULL AND (city IS NULL OR btrim(city) = '')))))`,
+        `(is_remote = true OR workplace_type = 'remote' OR city ~* '^(онлайн|удал)' OR (COALESCE(type, 'gig') <> 'job' AND workplace_type IS NULL AND (city IS NULL OR btrim(city) = '')))`,
       );
     }
     if (options.workplaceType) {
