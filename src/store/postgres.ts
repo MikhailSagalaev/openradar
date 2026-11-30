@@ -1425,11 +1425,10 @@ export class PostgresStore implements Store {
       params.push(options.minBudgetUsd);
     }
     if (options.remote) {
-      // Remote classification: requires is_remote = true or workplace_type = 'remote',
-      // or explicit online city markers, avoiding heavy text regex scanning.
-      conditions.push(
-        `(is_remote = true OR workplace_type = 'remote' OR city ~* '^(онлайн|удал)' OR (COALESCE(type, 'gig') <> 'job' AND workplace_type IS NULL AND (city IS NULL OR btrim(city) = '')))`,
-      );
+      // One stored flag (migration 049) instead of the five-branch OR. ParadeDB cannot push a
+      // city regex or COALESCE through its index and checks every search candidate against the
+      // whole expression as a heap filter: that was ~3 s of a 4.5 s full-text query on 372k rows.
+      conditions.push('is_remote_effective = true');
     }
     if (options.workplaceType) {
       conditions.push(`workplace_type = $${idx++}`);
