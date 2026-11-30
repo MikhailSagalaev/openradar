@@ -3,6 +3,8 @@
  * and frozen monthly snapshots, saved once the month is over.
  */
 import type { Store } from '../core/store.ts';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { deriveRecord, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { ratesOf } from './fx.ts';
 import { MONTHS_GEN, buildReport, livePeriod, monthPeriod, REPORT_VERSION, type Report } from './report.ts';
@@ -33,6 +35,40 @@ export async function researchRecords(store: Store, from: string, to: string, op
 let cached: { at: number; report: Report; records: ResearchRecord[] } | undefined;
 let cachedRecordsMap: Map<string, ResearchRecord> | undefined;
 let cachedRecordsPeriod: { from: string; to: string } | undefined;
+
+/**
+ * The report and its records are kept on disk too. A cold build derives a month of posts and
+ * takes minutes (measured 206 s on production with 336k posts), so a restart would otherwise
+ * leave every /research visitor waiting for it. The snapshot is served until the fresh build wins.
+ */
+const SNAPSHOT_FILE = join('data', 'cache', 'live-report.json');
+
+/** Save the built report and records so a restart serves them before the first live build. */
+export function saveLiveSnapshot(dir = '.'): void {
+  if (!cached) return;
+  try {
+    const file = join(dir, SNAPSHOT_FILE);
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ at: cached.at, report: cached.report, records: cached.records }), 'utf8');
+    renameSync(tmp, file);
+  } catch {
+    // A snapshot is a convenience: a full disk must not break the live report.
+  }
+}
+
+/** Load a snapshot written by saveLiveSnapshot, if it is fresh enough to show. */
+export function loadLiveSnapshot(now: Date = new Date(), dir = '.'): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, SNAPSHOT_FILE), 'utf8')) as { at?: number; report?: Report; records?: ResearchRecord[] };
+    if (!raw.at || !raw.report || !Array.isArray(raw.records)) return false;
+    if (now.getTime() - raw.at > 26 * 60 * 60_000) return false;
+    cached = { at: raw.at, report: raw.report, records: raw.records };
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function resetResearchCache(): void {
   cached = undefined;
@@ -113,6 +149,7 @@ async function buildLive(store: Store, now: Date, options: DeriveOptions): Promi
   }
   const report = withRates(buildReport(records, period, 'live', now), await store.listFxRates?.(), period.to);
   cached = { at: now.getTime(), report, records };
+  saveLiveSnapshot();
   return cached;
 }
 
