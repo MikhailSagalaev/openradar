@@ -16,7 +16,10 @@ services:
     # left on device" (review writes and the decisions worker included).
     shm_size: ${RADAR_PG_SHM_SIZE:-512m}
     # pg_cron too: the image init script creates it, and a fresh volume fails to initialize without it.
-    command: postgres -c shared_preload_libraries=pg_search,pg_cron
+    # RADAR_PG_OPTS carries the memory settings (shared_buffers, work_mem, ...): measured on the
+    # production node, the stock 16 MB shared_buffers made a single BM25 search read ~900 MB and
+    # run 7-9 s, and the instance spilled 90 GB to temp files over its life.
+    command: postgres -c shared_preload_libraries=pg_search,pg_cron ${RADAR_PG_OPTS:-}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-radar}
       POSTGRES_USER: ${POSTGRES_USER:-radar}
