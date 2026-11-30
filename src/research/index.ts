@@ -149,7 +149,13 @@ export async function ensureDailyCounts(store: Store, now: Date = new Date(), op
 export interface IndexPoint {
   date: string;
   count: number;
-  /** Mean of the last seven days. */
+  /**
+   * A panel feed was polled that day and saw posts. When no feed was polled, the day is a gap:
+   * it is neither shown as zero nor used in the seven-day mean, so a collector restart or a
+   * delayed run does not read as a market crash and then as a 7-day spike when it leaves the window.
+   */
+  sampled?: boolean;
+  /** Mean of the last seven days, only over days that were polled. */
   avg7?: number;
   /** avg7 against the base, base = 100. */
   index?: number;
@@ -219,25 +225,32 @@ export interface OpenradarIndex {
 
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 
+/** A seven-day mean needs at least this many polled days in the window, so one gap does not fake a crash. */
+const MIN_AVG_DAYS = 4;
+
 /**
  * Computes 7-day rolling averages and index series.
  * Single-day pre-base feed onboarding spikes (> 2.5x the series median before BASE.from)
  * are Winsorized in the rolling mean so initial feed backfill bursts do not create artificial
  * -70% crashes seven days later when exiting the window, while raw daily counts stay untouched.
+ * Days in `notPolled` are gaps: no zero, no place in the mean, no index.
  */
-function series(days: string[], counts: Map<string, number>, baseDays: string[]): IndexSeries {
+function series(days: string[], counts: Map<string, number>, baseDays: string[], notPolled?: Set<string>): IndexSeries {
+  const polled = (d: string): boolean => !notPolled?.has(d);
   const rawValues = days.map((d) => counts.get(d) ?? 0);
-  const pos = [...rawValues].filter((v) => v > 0).sort((a, b) => a - b);
-  const med = pos.length >= MIN_BASE_DAYS ? pos[Math.floor(pos.length / 2)]! : undefined;
+  const pos = days.reduce<number[]>((acc, d, i) => (polled(d) && rawValues[i]! > 0 ? (acc.push(rawValues[i]!), acc) : acc), []).sort((a, b) => a - b);
+  const med = pos.length >= MIN_BASE_DAYS ? pos[Math.floor(pos.length / 2)] : undefined;
   const spikeThreshold = med !== undefined ? med * 2.2 : Infinity;
-  const smoothedInput = days.map((d, i) => (d < BASE.from && rawValues[i]! > spikeThreshold ? med! : rawValues[i]!));
+  const smoothedInput = days.map((d, i) => (d < BASE.from && polled(d) && rawValues[i]! > spikeThreshold ? med! : rawValues[i]!));
   const baseIndexByDay = new Map(days.map((d, i) => [d, smoothedInput[i]!]));
-  const baseValues = baseDays.map((d) => baseIndexByDay.get(d) ?? counts.get(d) ?? 0);
+  const baseValues = baseDays.filter(polled).map((d) => baseIndexByDay.get(d) ?? counts.get(d) ?? 0);
   const base = baseValues.length >= MIN_BASE_DAYS ? baseValues.reduce((a, b) => a + b, 0) / baseValues.length : undefined;
   const points: IndexPoint[] = days.map((date, i) => {
-    const point: IndexPoint = { date, count: rawValues[i]! };
-    if (i >= 6) {
-      point.avg7 = round1(smoothedInput.slice(i - 6, i + 1).reduce((a, b) => a + b, 0) / 7);
+    if (!polled(date)) return { date, count: 0, sampled: false };
+    const point: IndexPoint = { date, count: rawValues[i]!, sampled: true };
+    const window = days.slice(Math.max(0, i - 6), i + 1).filter(polled);
+    if (window.length >= MIN_AVG_DAYS) {
+      point.avg7 = round1(window.reduce((a, d) => a + (baseIndexByDay.get(d) ?? 0), 0) / window.length);
       if (base) point.index = round1((point.avg7 / base) * 100);
     }
     return point;
@@ -251,8 +264,10 @@ function series(days: string[], counts: Map<string, number>, baseDays: string[])
 const WEEKDAYS_RU = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-function buildWeekdayProfile(days: string[], jobCounts: Map<string, number>, gigCounts: Map<string, number>): WeekdayPoint[] {
+function buildWeekdayProfile(days: string[], jobCounts: Map<string, number>, gigCounts: Map<string, number>, notPolled?: Set<string>): WeekdayPoint[] {
   if (days.length < MIN_BASE_DAYS) return [];
+  const sampled = days.filter((d) => !notPolled?.has(d));
+  if (sampled.length < MIN_BASE_DAYS) return [];
   const buckets = Array.from({ length: 7 }, (_, i) => ({
     isoDay: i + 1,
     label: WEEKDAYS_RU[i]!,
@@ -260,15 +275,15 @@ function buildWeekdayProfile(days: string[], jobCounts: Map<string, number>, gig
     jobs: [] as number[],
     gigs: [] as number[],
   }));
-  for (const d of days) {
+  for (const d of sampled) {
     const utcDay = new Date(`${d}T12:00:00Z`).getUTCDay();
     const idx = (utcDay + 6) % 7;
     buckets[idx]!.jobs.push(jobCounts.get(d) ?? 0);
     buckets[idx]!.gigs.push(gigCounts.get(d) ?? 0);
   }
   const avg = (arr: number[]): number => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
-  const overallJobMean = avg(days.map((d) => jobCounts.get(d) ?? 0));
-  const overallGigMean = avg(days.map((d) => gigCounts.get(d) ?? 0));
+  const overallJobMean = avg(sampled.map((d) => jobCounts.get(d) ?? 0));
+  const overallGigMean = avg(sampled.map((d) => gigCounts.get(d) ?? 0));
   return buckets.map((b) => {
     const jobAvg = round1(avg(b.jobs));
     const gigAvg = round1(avg(b.gigs));
@@ -291,6 +306,9 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
   // The base is final once November is over; before that, every day so far stands in for it.
   const provisional = today < BASE.to;
   const baseDays = provisional ? days : days.filter((d) => d >= BASE.from && d < BASE.to);
+  // A day with no saved rows at all was not collected: a gap, not a zero.
+  const sampledDays = new Set(rows.map((r) => r.day));
+  const notPolled = new Set(days.filter((d) => !sampledDays.has(d)));
 
   const panelRows = rows.filter((r) => r.scope === 'ru' && (r.type === 'job' || r.type === 'gig') && RU_PANEL_BOARDS.has(r.platform) && (r.panelN ?? 0) > 0);
   const countsOf = (filter: (r: ResearchDailyRow) => boolean): Map<string, number> => {
@@ -301,14 +319,14 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
 
   const jobCounts = countsOf((r) => r.type === 'job');
   const gigCounts = countsOf((r) => r.type === 'gig');
-  const jobsSeries = series(days, jobCounts, baseDays);
-  const itJobsSeries = series(days, countsOf((r) => r.type === 'job' && TECH_ROLES.has(r.role)), baseDays);
-  const gigsSeries = series(days, gigCounts, baseDays);
+  const jobsSeries = series(days, jobCounts, baseDays, notPolled);
+  const itJobsSeries = series(days, countsOf((r) => r.type === 'job' && TECH_ROLES.has(r.role)), baseDays, notPolled);
+  const gigsSeries = series(days, gigCounts, baseDays, notPolled);
   const totalJobBase = jobsSeries.base ?? 0;
 
   const roleSlugs = [...new Set(panelRows.filter((r) => r.type === 'job' && r.role !== OTHER_ROLE.slug).map((r) => r.role))];
   const roles: RoleIndex[] = roleSlugs
-    .map((slug) => ({ slug, s: series(days, countsOf((r) => r.type === 'job' && r.role === slug), baseDays) }))
+    .map((slug) => ({ slug, s: series(days, countsOf((r) => r.type === 'job' && r.role === slug), baseDays, notPolled) }))
     .filter(({ s }) => s.base !== undefined && s.base >= ROLE_MIN_BASE)
     .map(({ slug, s }) => ({
       slug,
@@ -325,7 +343,7 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
   const byPlatform: PlatformIndex[] = platformKeys
     .map((key) => {
       const [type, platform] = key.split('|') as ['job' | 'gig', string];
-      const s = series(days, countsOf((r) => r.type === type && r.platform === platform), baseDays);
+      const s = series(days, countsOf((r) => r.type === type && r.platform === platform), baseDays, notPolled);
       return { platform, type, s };
     })
     .filter(({ s }) => s.base !== undefined && s.base >= 0.5)
@@ -359,14 +377,14 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
   };
   const intlJobCounts = intlCountsOf((r) => r.type === 'job');
   const intlGigCounts = intlCountsOf((r) => r.type === 'gig');
-  const intlJobsSeries = series(days, intlJobCounts, baseDays);
-  const intlItJobsSeries = series(days, intlCountsOf((r) => r.type === 'job' && TECH_ROLES.has(r.role)), baseDays);
-  const intlGigsSeries = series(days, intlGigCounts, baseDays);
+  const intlJobsSeries = series(days, intlJobCounts, baseDays, notPolled);
+  const intlItJobsSeries = series(days, intlCountsOf((r) => r.type === 'job' && TECH_ROLES.has(r.role)), baseDays, notPolled);
+  const intlGigsSeries = series(days, intlGigCounts, baseDays, notPolled);
   const intlTotalJobBase = intlJobsSeries.base ?? 0;
 
   const intlRoleSlugs = [...new Set(intlRows.filter((r) => r.type === 'job' && r.role !== OTHER_ROLE.slug).map((r) => r.role))];
   const intlRoles: RoleIndex[] = intlRoleSlugs
-    .map((slug) => ({ slug, s: series(days, intlCountsOf((r) => r.type === 'job' && r.role === slug), baseDays) }))
+    .map((slug) => ({ slug, s: series(days, intlCountsOf((r) => r.type === 'job' && r.role === slug), baseDays, notPolled) }))
     .filter(({ s }) => s.base !== undefined && s.base >= ROLE_MIN_BASE)
     .map(({ slug, s }) => ({
       slug,
@@ -383,7 +401,7 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
   const intlByPlatform: PlatformIndex[] = intlPlatformKeys
     .map((key) => {
       const [type, platform] = key.split('|') as ['job' | 'gig', string];
-      const s = series(days, intlCountsOf((r) => r.type === type && intlPlatformKey(r.platform) === platform), baseDays);
+      const s = series(days, intlCountsOf((r) => r.type === type && intlPlatformKey(r.platform) === platform), baseDays, notPolled);
       return { platform, type, s };
     })
     .filter(({ s }) => s.base !== undefined && s.base >= 0.5)
@@ -406,7 +424,7 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
     gigs: gigsSeries,
     roles,
     byPlatform,
-    weekdayProfile: buildWeekdayProfile(days, jobCounts, gigCounts),
+    weekdayProfile: buildWeekdayProfile(days, jobCounts, gigCounts, notPolled),
     intl: {
       panel: INTL_PANEL,
       jobs: intlJobsSeries,
@@ -414,7 +432,7 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
       gigs: intlGigsSeries,
       roles: intlRoles,
       byPlatform: intlByPlatform,
-      weekdayProfile: buildWeekdayProfile(days, intlJobCounts, intlGigCounts),
+      weekdayProfile: buildWeekdayProfile(days, intlJobCounts, intlGigCounts, notPolled),
     },
   };
 }
@@ -456,7 +474,7 @@ export function indexCsv(index: OpenradarIndex): string {
   if (index.intl?.jobs.points.some((p) => p.count > 0)) streams.push(['intl-job', index.intl.jobs]);
   if (index.intl?.gigs.points.some((p) => p.count > 0)) streams.push(['intl-gig', index.intl.gigs]);
   for (const [type, s] of streams) {
-    for (const p of s.points) lines.push([p.date, type, p.count, p.avg7 ?? '', p.index ?? ''].join(','));
+    for (const p of s.points) lines.push([p.date, type, p.sampled === false ? '' : p.count, p.avg7 ?? '', p.index ?? ''].join(','));
   }
   return `${lines.join('\n')}\n`;
 }

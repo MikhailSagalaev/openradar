@@ -36,6 +36,7 @@ export function lineChart(points: IndexPoint[], label: string, lang: 'ru' | 'en'
   const barW = Math.max(3, Math.min(14, Math.floor((w - padL - padR) / Math.max(points.length * 1.6, 8))));
   const bars = points
     .map((p, i) => {
+      if (p.sampled === false) return '';
       const bh = Math.max(2, ((p.count / maxCount) * (h - 2 * padY)) * 0.55);
       const bx = x(i) - barW / 2;
       const by = h - padY - bh;
@@ -43,10 +44,20 @@ export function lineChart(points: IndexPoint[], label: string, lang: 'ru' | 'en'
     })
     .join('');
 
-  const path = values
-    .map((v, i) => (Number.isFinite(v) ? `${x(i).toFixed(1)},${y(v).toFixed(1)}` : ''))
-    .filter(Boolean)
-    .join(' ');
+  // A gap breaks the line: the two days around it were measured, the gap day was not.
+  const segments: string[] = [];
+  let run: string[] = [];
+  values.forEach((v, i) => {
+    if (Number.isFinite(v) && points[i]!.sampled !== false) run.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+    else {
+      if (run.length > 1) segments.push(run.join(' '));
+      run = [];
+    }
+  });
+  if (run.length > 1) segments.push(run.join(' '));
+  const path = segments
+    .map((pts) => `<polyline fill="none" stroke="var(--emerald)" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`)
+    .join('');
 
   const baseLine = useIndex
     ? `<line x1="${padL}" x2="${w - padR}" y1="${y(100).toFixed(1)}" y2="${y(100).toFixed(1)}" stroke="currentColor" stroke-opacity=".28" stroke-dasharray="4 4"/>` +
@@ -104,7 +115,7 @@ export function renderPlatformIndexTable(byPlatform: PlatformIndex[] | undefined
           const typeLabel = p.type === 'job' ? (en ? 'Vacancies' : 'Вакансии') : (en ? 'Freelance' : 'Фриланс');
           const idx = p.latest?.index !== undefined ? num(p.latest.index) : '—';
           const wk = p.weekChange !== undefined ? signed(p.weekChange) : '—';
-          const avg7 = p.latest?.avg7 !== undefined ? num(p.latest.avg7) : num(p.latest?.count ?? 0);
+          const avg7 = p.latest?.avg7 !== undefined ? num(p.latest.avg7) : '—';
           return `<tr>
             <td><b>${escapeHtml(p.platform)}</b></td>
             <td class="muted">${typeLabel}</td>
@@ -159,6 +170,9 @@ function headline(s: IndexSeries, what: string): string {
   const latest = s.latest;
   if (latest?.index !== undefined) {
     return `<div class="rs-kpi"><b>${num(latest.index)}</b><span>${escapeHtml(what)}: индекс на ${dm(latest.date)}${s.weekChange !== undefined ? `, ${signed(s.weekChange)} за неделю` : ''}</span></div>`;
+  }
+  if (latest && latest.sampled === false) {
+    return `<div class="rs-kpi"><b>—</b><span>${escapeHtml(what)}: данных нет — площадки панели не опрашивались ${dm(latest.date)}</span></div>`;
   }
   return `<div class="rs-kpi"><b>${num(latest?.count ?? 0)}</b><span>${escapeHtml(what)} за ${latest ? dm(latest.date) : '—'}; индекс — через 7 дней данных</span></div>`;
 }
