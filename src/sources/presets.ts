@@ -1115,15 +1115,8 @@ const BASE_PRESETS: SourcePreset[] = [
       url: 'https://www.jobindex.dk/jobsoegning.rss',
     },
   },
-  {
-    id: 'jsjobbs',
-    kind: 'rss',
-    title: 'JSJobbs — JavaScript-вакансии',
-    description: 'Нишевая доска JavaScript/TypeScript-вакансий со всего мира (jsjobbs.com)',
-    config: {
-      url: 'https://jsjobbs.com/rss',
-    },
-  },
+  // jsjobbs removed by plan 022/2.1a: a secondary aggregator that re-serves Microsoft and other
+  // companies' vacancies with the wrong post type.
   {
     id: 'virtual-vocations',
     kind: 'rss',

@@ -4,11 +4,15 @@ import { extractContacts, mergeContacts, normalizeContact } from './contacts.ts'
 import { postKeyOf } from './observation.ts';
 import type { Contact } from './types.ts';
 import { detectCurrency, normalizeSalary } from './salary.ts';
-import { cleanShortField, normalizeForMatch, toPlainText, truncate } from './text.ts';
+import { cleanShortField, detectPostLang, normalizeForMatch, toPlainText, truncate } from './text.ts';
 import type { LeadType, RawLead, SourceRecord } from './types.ts';
 import { canonicalizeUrl, isHttpUrl } from './url.ts';
 
-export interface PreparedLead extends RawLead {
+export type PostLang = 'ru' | 'en' | 'other';
+
+export interface PreparedLead extends Omit<RawLead, 'lang'> {
+  /** Language of the post against the source market: a tag only, nothing filters on it yet (plan 022). */
+  lang: PostLang;
   canonicalUrl?: string;
   titleKey: string;
   fingerprint: string;
@@ -131,9 +135,11 @@ export function prepareRawLead(
     .filter((c): c is Contact => c !== null);
   const contacts = mergeContacts(given, extractContacts(`${raw.title ?? ''}\n${text}`));
   const minhash = computeMinHashSketch(normalizeForMatch(`${title}\n${normalizedText}`));
+  const lang = detectPostLang(title, normalizedText);
 
   return {
     ...raw,
+    lang,
     metadata: { ...(raw.metadata ?? {}), ...(publishedEstimated ? { publishedAtEstimated: true } : {}) },
     author: cleanShortField(raw.author, 200),
     category: cleanShortField(raw.category, 100),

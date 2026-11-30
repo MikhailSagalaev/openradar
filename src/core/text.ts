@@ -397,6 +397,20 @@ export function titleForLanguage(title: string): string {
   return title.replace(FEED_LABEL, ' ');
 }
 
+/**
+ * Language of a post against the market of its source: Cyrillic needs a quarter of the letters
+ * (the same threshold as scopeOf in src/research/derive.ts), Latin then half of them.
+ */
+export function detectPostLang(title: string, text: string): 'ru' | 'en' | 'other' {
+  const sample = `${titleForLanguage(title)} ${(text || '').slice(0, 600)}`;
+  const cyrillic = sample.match(/[а-яё]/gi)?.length ?? 0;
+  const latin = sample.match(/[a-z]/gi)?.length ?? 0;
+  const letters = cyrillic + latin;
+  if (letters === 0) return 'other';
+  if (cyrillic >= 0.25 * letters) return 'ru';
+  return latin >= 0.5 * letters ? 'en' : 'other';
+}
+
 /** Names of the trade tags, which only the title and the requirements may set. */
 export const ROLE_SKILLS: ReadonlySet<string> = new Set(ROLE_SKILL_PATTERNS.map(([, name]) => name));
 

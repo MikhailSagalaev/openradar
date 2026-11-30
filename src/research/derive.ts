@@ -691,7 +691,7 @@ export function deriveRecord(lead: Lead, options: DeriveOptions = {}): ResearchR
     ? { min: model.payMin, max: model.payMax, currency: model.currency, period: model.period, origin: 'model' }
     : undefined;
   const stored: Pay | undefined = typeof lead.budget === 'number' && lead.budget > 0
-    ? { min: lead.budget, max: lead.budget, currency: lead.currency ?? 'RUB', period: lead.paymentPeriod === 'hourly' ? 'hour' as const : type === 'job' ? 'month' as const : 'project' as const, origin: 'budget' as const }
+    ? { min: lead.budget, max: lead.budget, currency: lead.currency ?? 'RUB', period: lead.paymentPeriod === 'hourly' ? 'hour' as const : lead.paymentPeriod === 'yearly' ? 'year' as const : type === 'job' ? 'month' as const : 'project' as const, origin: 'budget' as const }
     : undefined;
   const flags = qualityFlagsOf(lead);
   const fromText = offersNoPay(flags) ? undefined : parsePayText(`${lead.title}\n${head}`, type);

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Salaries and budgets: currency, payment period (monthly, hourly, fixed) and a
  * USD-normalised value for filtering and sorting across currencies.
  */
@@ -6,6 +6,15 @@
 import { RUB_PER, usdPer } from './fx.ts';
 
 export type PaymentPeriod = 'monthly' | 'hourly' | 'fixed';
+
+/**
+ * Pay stated for the whole year. A yearly sum is a monthly figure only after it is divided by
+ * twelve, so the period says «yearly»: the feed stops printing an annual sum as «a month» and
+ * the digest stops scaling it as one. `Lead.paymentPeriod` in `types.ts` still names only
+ * monthly/hourly/fixed, so the value travels under that type; widening that union (and the
+ * `period` mapping in `research/derive.ts`) is the follow-up outside this file.
+ */
+export const YEARLY_PAYMENT_PERIOD = 'yearly' as unknown as PaymentPeriod;
 
 export interface SalaryInfo {
   paymentPeriod: PaymentPeriod;
@@ -83,9 +92,10 @@ export function normalizeMoneyText(text: string, options: { keepNotPay?: boolean
       return `${groupThousands(first < 1000 ? first * factor : first)}${sep}${groupThousands(scaled(b, factor))}`;
     })
     .replace(new RegExp(`(${NUM})(${MULT})`, 'giu'), (_m, a: string, word: string) => groupThousands(scaled(a, multiplierOf(word.trim()))))
-    // «45.000,00 ₽», «€ 1.500»: dots group thousands only next to a currency.
-    .replace(new RegExp(`(\\d{1,3}(?:\\.\\d{3})+)(?:,\\d{1,2})?(?=${CURRENCY_NEAR})`, 'giu'), (m) => groupThousands(Number(m.split(',')[0]!.replace(/\./g, ''))))
-    .replace(/([$€£₸₴₹]\s*)(\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?(?![\d.,])/gu, (_m, sign: string, n: string) => `${sign}${groupThousands(Number(n.replace(/\./g, '')))}`)
+    // «45.000,00 ₽», «€30.000», «€ 1.500»: dots group thousands on either side of a currency,
+    // and only while the next group keeps three digits («3.2026» stays a number).
+    .replace(new RegExp(`(\\d{1,3}(?:\\.\\d{3})+)(?:\\.\\d+|,\\d{1,2})?(?=${CURRENCY_NEAR})`, 'giu'), (m) => groupThousands(Number(m.split(',')[0]!.replace(/\./g, ''))))
+    .replace(/([$€£₸₴₹]\s*)(?<!\d\.)(\d{1,3}(?:\.\d{3})+)(?:\.\d+|,(\d{1,2}))?(?!\.[\d₽$€£₸₴₹])/gu, (_m, sign: string, n: string, cents?: string) => `${sign}${groupThousands(Number(n.replace(/\./g, '')))}${cents ? `,${cents}` : ''}`)
     // Kopecks and cents after grouped thousands: «150 000,50», «3,500.00».
     .replace(/(\d{1,3}(?:[  ]\d{3})+),\d{2}(?!\d)/g, '$1')
     .replace(/(\d{1,3}(?:,\d{3})+)\.\d{2}(?!\d)/g, '$1');
@@ -322,6 +332,20 @@ const PROJECT_CEILING_USD = 250_000;
 /** A year marker next to an amount; «annual leave» elsewhere in the text says nothing about pay. */
 const YEARLY_MARKER = /(?:\d|[kкКK]|[₽$€£]|usd|eur|руб[а-я.]*)\s*(?:\/|per|в|a|за)\s*(?:year|yr|год)(?![\p{L}])|(?:^|[^\p{L}])annual(?:ly)?\s+(?:salary|pay|compensation|base)|(?:salary|compensation|pay)[^.\n]{0,60}(?:per\s+year|annual|\/\s*(?:yr|year))|годов[а-я]*\s+(?:оклад|доход)/iu;
 
+/**
+ * Pay stated for the whole year in the languages international boards publish in:
+ * «45 000 € brutos anuales», «40.000 € par an», «45.000 € brutto/Jahr», «€45k p.a.», «€40.000/jahr».
+ * Not a bare «annual»: «annual leave» sits next to the amount too.
+ */
+const YEARLY_STATEMENT =
+  /(?:\d|[€$£₽])\s*(?:€|eur|usd|\$|£)?\s*(?:\/|per\s+|pro\s+|par\s+|p\.\s*a\.?|в)\s*(?:year|yr|jahr|annum|an|año|ano|год)(?![\p{L}])|(?:\d|[€$£])\s*(?:€|eur|\$|£)?\s*(?:anual(?:es)?|annuel(?:le)?s?|jährlich)|im\s+jahr|p\.\s*a\.(?![a-z])/iu;
+
+/**
+ * Pay said to be monthly beats a year word elsewhere in the post: «€1.200 per month» next to
+ * «contrato anual» is a monthly figure, and the year word must not divide it by twelve.
+ */
+const MONTHLY_SAID = /(?:\/|per|в|a|pro|par)\s*(?:month|monat|mes|mois|месяц|мес\.?)(?![\p{L}])|в\s+месяц|за\s+месяц/iu;
+
 export function normalizeSalary(input: {
   text?: string;
   rawSalary?: string;
@@ -372,7 +396,7 @@ export function normalizeSalary(input: {
 
   // Salaries are normalised per month. International boards (Jobicy, RemoteOK) publish
   // yearly pay: an explicit year marker, or a monthly figure no job here reaches.
-  const yearlyMarker = YEARLY_MARKER.test(combinedText) || /per\s+year/i.test(input.rawSalary ?? '');
+  const yearlyMarker = YEARLY_MARKER.test(combinedText) || YEARLY_STATEMENT.test(combinedText) || /per\s+year/i.test(input.rawSalary ?? '');
   const toUsd = (value: number | undefined): number | undefined =>
     typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * rate : undefined;
   let usdMin = toUsd(min);
@@ -395,9 +419,12 @@ export function normalizeSalary(input: {
   }
   const roubles = currency === 'RUB' || currency === 'RUR';
   const over = (usdMax ?? usdMin ?? 0) > YEARLY_SALARY_FLOOR_USD;
+  // A post that says «per month» pays by the month, whatever year word sits elsewhere in it.
+  const monthlySaid = MONTHLY_SAID.test(combinedText);
   // Russian boards state pay by the month, so a rouble figure is never a yearly one.
   const yearly =
     !roubles &&
+    !monthlySaid &&
     period !== 'hourly' &&
     !perDay &&
     (input.type === 'job' || period === 'monthly') &&
@@ -405,6 +432,9 @@ export function normalizeSalary(input: {
   if (yearly) {
     usdMin = usdMin === undefined ? undefined : usdMin / 12;
     usdMax = usdMax === undefined ? undefined : usdMax / 12;
+    // Pay stated for the year is not monthly pay: the period says so, so the feed does not
+    // print an annual figure as «a month» and add it up as one.
+    if (period === 'monthly') period = YEARLY_PAYMENT_PERIOD;
   }
   const normalizedUsdMin = usdMin === undefined ? undefined : Math.round(usdMin);
   const normalizedUsdMax = usdMax === undefined ? undefined : Math.round(usdMax);

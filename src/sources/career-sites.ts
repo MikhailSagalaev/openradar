@@ -72,7 +72,8 @@ const SITES: CareerSite[] = [
   { id: 'career-yandex', name: 'Яндекс', list: 'https://yandex.ru/jobs/vacancies', pattern: String.raw`/jobs/vacancies/([a-z0-9_-]+-\d+)`, company: true },
   { id: 'board-justjoin', name: 'Just Join IT', sitemap: 'https://justjoin.it/sitemaps/active-jobs/part0.xml', pattern: String.raw`/job-offer/([a-z0-9-]+)` },
   { id: 'board-workwithindies', name: 'Work With Indies', list: 'https://www.workwithindies.com/', pattern: String.raw`/careers/([a-z0-9-]+)$` },
-  { id: 'board-agilefluent', name: 'AgileFluent', sitemap: 'https://jobboard.agilefluent.ru/sitemap.xml', pattern: String.raw`/jobs/(\d+)-` },
+  // board-agilefluent removed by plan 022/2.1a: Spanish non-IT vacancies (carers, medics, drivers),
+  // not an IT board and not the Russian-speaking market.
   { id: 'board-choicy', name: 'Choicy', sitemap: 'https://choicy.work/sitemap-job.xml', pattern: String.raw`/job/([0-9a-z]+)` },
   { id: 'board-spawnparty', name: 'SpawnParty', sitemap: 'https://spawnparty.dev/sitemap.xml', pattern: String.raw`/jobs/([a-z0-9-]+-[0-9a-f]{8})$` },
   { id: 'board-nobordersabroad', name: 'No Borders Abroad', sitemap: 'https://nobordersabroad.com/sitemap.xml', pattern: String.raw`/en/jobs/([a-z0-9-]+)` },

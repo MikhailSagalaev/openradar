@@ -231,6 +231,35 @@ export function detectSilentDrops(
   return drops.sort((a, b) => a.ratio - b.ratio);
 }
 
+/** A source that brought nothing for the whole window: the /research index counts that silence as zero. */
+export interface ZeroFlowSource {
+  sourceId: string;
+  title: string;
+  lastSuccessAt?: string;
+}
+
+/**
+ * Sources that are still polled but inserted nothing over the last `hours`. A disabled source is
+ * not called silent: it is switched off on purpose, and the quarantine already handles the
+ * sources it takes out. Read-only: it takes whatever the caller gathered and answers with a list.
+ */
+export function zeroFlowSources(
+  healthList: Array<Pick<SourceHealth, 'source' | 'lastRun' | 'last24h'>>,
+  hours = 48,
+): ZeroFlowSource[] {
+  const windowHours = Number.isFinite(hours) && hours > 0 ? hours : 48;
+  const zero: ZeroFlowSource[] = [];
+  for (const h of healthList) {
+    if (!h.source.enabled) continue;
+    const runs = h.last24h.runs;
+    const recent = runs * 24 <= windowHours ? runs : Math.round((runs * windowHours) / 24);
+    if (h.last24h.inserted > 0) continue;
+    if (recent === 0) continue;
+    zero.push({ sourceId: h.source.id, title: h.source.title, lastSuccessAt: h.lastRun?.finishedAt ?? h.lastRun?.startedAt });
+  }
+  return zero;
+}
+
 /**
  * Runs the silent-drop check and surfaces it: a warning per source, a degraded service entry
  * the admin sees on /health, and one Telegram notice per day. Recording «ok» when nothing

@@ -42,7 +42,7 @@ import { qualityFlagsOf } from '../core/quality.ts';
 import { explainLead } from '../core/explain.ts';
 import { rubToUsd } from '../core/salary.ts';
 import { TelegramAuthService } from './tg-auth.ts';
-import { runSourceHygiene, sourceState } from '../core/source-health.ts';
+import { pollBackoffFactor, runSourceHygiene, sourceState, zeroFlowSources, type SourceState } from '../core/source-health.ts';
 import { LABEL_VERDICTS, scoreSource } from '../core/source-quality.ts';
 import { REVIEW_ISSUES, isReviewVerdict, pickBucket, reviewConsensus, type ReviewIssue } from '../core/reviews.ts';
 import { OTHER_ROLE, roleDef, roleLabel, ROLES } from '../research/derive.ts';
@@ -75,8 +75,10 @@ import {
   type AuthDisplay,
   STYLE_PATH,
   type SourceFormValues,
+  layout,
+  formatRelative,
 } from './ui.ts';
-import { resolveLang, translateSkill, type SupportedLang } from './i18n.ts';
+import { getTranslations, resolveLang, translateSkill, translateSourceTitle, type SupportedLang } from './i18n.ts';
 import { canSeeContacts, delayMinutes, viewerCanSeeLead, visibleBefore } from '../core/access.ts';
 import { redactLead } from '../core/contacts.ts';
 import { observationToRawLead, parseObservation } from '../core/observation.ts';
@@ -273,6 +275,100 @@ function deps(runtime: Runtime): IngestDeps {
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** When a source last brought anything in: its newest run, when that run was clean and brought posts. */
+function lastSuccessAtOf(item: SourceHealth): string | undefined {
+  const run = item.lastRun;
+  if (!run || run.error || run.inserted <= 0) return undefined;
+  return run.finishedAt ?? run.startedAt;
+}
+
+/** Admin wording per source state; the same words /sources uses, so the two pages agree. */
+const HEALTH_STATE_LABELS: Record<SourceState, { ru: string; en: string; dot: string }> = {
+  ok: { ru: 'работает', en: 'working', dot: 'ok' },
+  empty: { ru: 'пусто за сутки', en: 'empty in 24h', dot: '' },
+  unstable: { ru: 'сбой опроса', en: 'poll failing', dot: 'warn' },
+  error: { ru: 'сломан', en: 'broken', dot: 'err' },
+  blocked: { ru: 'блокирует нас', en: 'blocking us', dot: 'err' },
+  disabled: { ru: 'выключен', en: 'disabled', dot: '' },
+  waiting: { ru: 'нет запусков', en: 'no runs yet', dot: '' },
+};
+
+/**
+ * The operator's health table: what each source did on its last poll, how many polls of the
+ * window brought nothing, and where the poller has backed off. Plain HTML with no script — the
+ * page is checked against the CSP like every other SSR page.
+ */
+function renderSourceHealthPage(data: {
+  version: string;
+  auth?: AuthDisplay;
+  lang: SupportedLang;
+  hours: number;
+  rows: Array<{
+    id: string;
+    title: string;
+    kind: string;
+    enabled: boolean;
+    state: SourceState;
+    lastRunAt?: string;
+    lastRunFound?: number;
+    lastRunInserted?: number;
+    lastRunError?: string;
+    runs24h: number;
+    errors24h: number;
+    inserted24h: number;
+    found24h: number;
+    failedInRow: number;
+    backoff: number;
+    lastSuccessAt?: string;
+    zeroHours: number;
+  }>;
+}): string {
+  const ru = data.lang !== 'en';
+  const t = getTranslations(data.lang);
+  const n = (value: number | undefined): string => String(value ?? 0);
+  const rows = data.rows
+    .map((row) => {
+      const state = HEALTH_STATE_LABELS[row.state];
+      const verdict = !row.enabled
+        ? ru ? 'отключён' : 'disabled'
+        : row.state === 'error' || row.state === 'blocked'
+          ? ru ? 'ошибки' : 'errors'
+          : row.backoff > 1
+            ? `backoff ×${row.backoff}`
+            : row.zeroHours >= data.hours
+              ? ru ? `молчит ${data.hours} ч` : `silent ${data.hours}h`
+              : ru ? 'ok' : 'ok';
+      const verdictDot = verdict === 'ok' ? 'ok' : row.enabled && (row.state === 'error' || row.state === 'blocked') ? 'err' : row.backoff > 1 || row.zeroHours >= data.hours ? 'warn' : '';
+      return `<tr>
+    <td><a href="/sources/${escapeHtml(encodeURIComponent(row.id))}">${escapeHtml(translateSourceTitle(row.title, data.lang))}</a><div class="muted small">${escapeHtml(row.kind)}</div></td>
+    <td><span class="dot ${state.dot}"></span>${escapeHtml(ru ? state.ru : state.en)}</td>
+    <td>${row.enabled ? (ru ? 'да' : 'yes') : (ru ? 'нет' : 'no')}</td>
+    <td>${escapeHtml(formatRelative(row.lastRunAt, data.lang))}${row.lastRunAt ? `<div class="muted small">${n(row.lastRunFound)} / ${n(row.lastRunInserted)}</div>` : ''}</td>
+    <td class="num">${row.runs24h}</td>
+    <td class="num">${row.errors24h}</td>
+    <td class="num">${row.inserted24h}</td>
+    <td class="num">${row.zeroHours || '—'}</td>
+    <td>${verdictDot ? `<span class="dot ${verdictDot}"></span>` : ''}${escapeHtml(verdict)}</td>
+  </tr>${row.lastRunError ? `<tr><td colspan="9" class="muted small">${escapeHtml(row.lastRunError.slice(0, 300))}</td></tr>` : ''}`;
+    })
+    .join('\n');
+  const body = `
+<nav class="crumbs" aria-label="${ru ? 'Навигация' : 'Navigation'}"><a href="/sources">${escapeHtml(t.navSources)}</a> / ${ru ? 'Здоровье источников' : 'Source health'}</nav>
+<div class="page-head"><div>
+  <h1>${ru ? 'Здоровье источников' : 'Source health'}</h1>
+  <p class="muted small">${ru
+    ? `Последний прогон, нулевые прогоны и молчание за ${data.hours} ч. День без опроса индекс /research считает нулём — молчащий источник виден здесь, а не только в провале цифры.`
+    : `Last poll, zero runs and silence over ${data.hours} h. The /research index counts a day without a poll as zero — a silent source is visible here, not only as a hole in the number.`}</p>
+</div></div>
+<section class="profile">
+  <table class="profile-table">
+    <thead><tr><th>${escapeHtml(ru ? 'Источник' : 'Source')}</th><th>${escapeHtml(ru ? 'Состояние' : 'State')}</th><th>${escapeHtml(ru ? 'Включён' : 'Enabled')}</th><th>${escapeHtml(ru ? 'Последний прогон (найдено / новых)' : 'Last run (found / new)')}</th><th>${escapeHtml(ru ? 'Прогоны 24ч' : 'Runs 24h')}</th><th>${escapeHtml(ru ? 'Ошибки 24ч' : 'Errors 24h')}</th><th>${escapeHtml(ru ? 'Новые 24ч' : 'New 24h')}</th><th>${escapeHtml(ru ? `Нулевых часов` : 'Zero hours')}</th><th>${escapeHtml(ru ? 'Вердикт' : 'Verdict')}</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="9" class="muted">${ru ? 'Источников пока нет.' : 'No sources yet.'}</td></tr>`}</tbody>
+  </table>
+</section>`;
+  return layout({ title: ru ? 'Здоровье источников' : 'Source health', version: data.version, active: 'sources', body, auth: data.auth, lang: data.lang });
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -1149,6 +1245,9 @@ export function createApp(runtime: Runtime): Hono {
       // Disabled sources stay in the count above; this is what is actually polled.
       enabledSources: stats.enabledSources,
       last24h: stats.last24h,
+      // Which sources answer and which bring nothing; silent ones are counted as zero by the
+      // /research index, so the monitor has to see them as silent, not as an absence of news.
+      sourceHealth: await sourceHealthSummary(c, runtime),
       services: services.map((s) => ({
         name: s.name,
         label: s.label,
@@ -1404,6 +1503,33 @@ export function createApp(runtime: Runtime): Hono {
     });
     sourceHealthCache = { at: Date.now(), value };
     return value;
+  };
+
+  // The same health list, counted by state: what /health reports and what the health page shows.
+  const SOURCE_STATES: SourceState[] = ['ok', 'empty', 'unstable', 'error', 'blocked', 'disabled', 'waiting'];
+  const sourceHealthSummary = async (c: Context, runtime: Runtime) => {
+    let health: SourceHealth[];
+    try {
+      health = await runtime.store.getSourceHealth();
+    } catch {
+      // A monitor that cannot read the store still gets the rest of /health.
+      return undefined;
+    }
+    const counts: Record<SourceState, number> = { ok: 0, empty: 0, unstable: 0, error: 0, blocked: 0, disabled: 0, waiting: 0 };
+    for (const item of health) counts[sourceState(item)] += 1;
+    // Silence is an absence of evidence, not evidence of health: name the sources that brought
+    // nothing over 48 hours so the zero in the index is caught by eye, not explained away.
+    const silent = zeroFlowSources(health, 48);
+    const admin = await isAdmin(c, runtime);
+    return {
+      counts,
+      total: health.length,
+      silent48h: silent.map((item) => ({
+        id: item.sourceId,
+        title: admin ? item.title : translateSourceTitle(item.title, resolveLang(c)),
+        lastSuccessAt: item.lastSuccessAt,
+      })),
+    };
   };
 
   // Anonymous lead cards are the crawlers' favourite URL: every vendor fetches the same
@@ -2135,6 +2261,41 @@ export function createApp(runtime: Runtime): Hono {
       qualityCache = { at: Date.now(), rows };
     }
     return c.html(renderSourceQualityPage({ version: VERSION, auth: await getAuthDisplay(c, runtime), lang: resolveLang(c), days: QUALITY_WINDOW_DAYS, rows: qualityCache.rows }));
+  });
+
+  // Every source's last poll, zero runs and silence in one table: the /research index counts a
+  // day without a poll as zero, so silence has to be visible here as silence, not inferred.
+  const HEALTH_PAGE_WINDOW_HOURS = 48;
+  app.get('/sources/health', rateLimit({ windowMs: 60_000, max: 30 }), async (c) => {
+    if (!await canRead(c, runtime)) return c.redirect('/login');
+    const health = await cachedSourceHealth();
+    return c.html(
+      renderSourceHealthPage({
+        version: VERSION,
+        auth: await getAuthDisplay(c, runtime),
+        lang: resolveLang(c),
+        hours: HEALTH_PAGE_WINDOW_HOURS,
+        rows: health.map((item) => ({
+          id: item.source.id,
+          title: item.source.title,
+          kind: item.source.kind,
+          enabled: item.source.enabled,
+          state: sourceState(item),
+          lastRunAt: item.lastRun?.startedAt,
+          lastRunFound: item.lastRun?.found,
+          lastRunInserted: item.lastRun?.inserted,
+          lastRunError: item.lastRun?.error,
+          runs24h: item.last24h.runs,
+          errors24h: item.last24h.errors,
+          inserted24h: item.last24h.inserted,
+          found24h: item.last24h.found,
+          failedInRow: item.failedInRow ?? (item.lastRun?.error ? 1 : 0),
+          backoff: pollBackoffFactor(item),
+          lastSuccessAt: lastSuccessAtOf(item),
+          zeroHours: item.last24h.inserted === 0 ? HEALTH_PAGE_WINDOW_HOURS : 0,
+        })),
+      }),
+    );
   });
 
   app.get('/sources', async (c) => {

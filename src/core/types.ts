@@ -12,6 +12,10 @@ export type LeadStatus =
   | 'applied'
   | 'in_work';
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+/** Pay period as stored on a post. `yearly` marks pay stated for the whole year, never totalled as a month. */
+export type PaymentPeriodValue = 'monthly' | 'hourly' | 'fixed' | 'yearly';
+/** The language of a post itself. `other` is a real tag: a post that is neither Russian nor English. */
+export type PostLangValue = 'ru' | 'en' | 'other';
 
 export interface Logger {
   debug(message: string, meta?: unknown): void;
@@ -212,7 +216,7 @@ export interface RawLead {
   city?: string;
   budget?: number;
   currency?: string;
-  paymentPeriod?: 'monthly' | 'hourly' | 'fixed';
+  paymentPeriod?: PaymentPeriodValue;
   rawSalary?: string;
   normalizedUsdMin?: number;
   normalizedUsdMax?: number;
@@ -220,7 +224,8 @@ export interface RawLead {
   skills?: string[];
   isRemote?: boolean;
   workplaceType?: 'remote' | 'hybrid' | 'onsite';
-  lang?: 'ru' | 'en';
+  /** The language of the post itself: `other` is a real tag, not an absence of one. */
+  lang?: PostLangValue;
   grade?: string;
   publishedAt?: string;
   metadata?: Record<string, unknown>;

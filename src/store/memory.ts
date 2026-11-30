@@ -1066,6 +1066,8 @@ export class MemoryStore implements Store {
     }
     if (options.language) {
       const russian = options.language === 'ru';
+      // `other` is a real tag now: before it existed every non-Russian post counted as English,
+      // so an untagged post still does, while a tagged one is read by its own language.
       result = result.filter((l) => (l.lang ? l.lang === options.language : /[А-Яа-яЁё]/.test(titleForLanguage(l.title)) === russian));
     }
     if (options.createdAfter) {

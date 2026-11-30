@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { RUB_PER } from '../src/core/fx.ts';
 import {
   detectCurrency,
   detectPaymentPeriod,
   extractAnchoredSalary,
+  normalizeMoneyText,
   normalizeSalary,
   parseSalaryRange,
 } from '../src/core/salary.ts';
@@ -76,6 +77,57 @@ describe('salary & currency normalization', () => {
     expect(normalizeSalary({ budget: 90000, currency: 'USD', text: 'Salary: 90000 USD per year', type: 'job' }).normalizedUsdMax).toBe(7500);
     // A gig budget is a total, never a yearly salary.
     expect(normalizeSalary({ budget: 30000, currency: 'USD', type: 'gig' }).normalizedUsdMax).toBe(30000);
+  });
+
+  it('says the period of yearly pay instead of calling it monthly', () => {
+    // Allianz on the live feed: 34000–44000 EUR per year came out as 44 000 a month.
+    const allianz = normalizeSalary({ rawSalary: '34000–44000 EUR per year', budget: 44000, currency: 'EUR', type: 'job' });
+    expect(allianz.currency).toBe('EUR');
+    expect(allianz.paymentPeriod).toBe('yearly');
+    expect(allianz.normalizedUsdMin).toBe(Math.round((34000 * RUB_PER.EUR!) / RUB_PER.USD! / 12));
+    expect(allianz.normalizedUsdMax).toBe(Math.round((44000 * RUB_PER.EUR!) / RUB_PER.USD! / 12));
+    expect(allianz.rawSalary).toBe('34000–44000 EUR per year');
+    // The salary the boards publish as a range keeps its scaled monthly figure.
+    expect(normalizeSalary({ budget: 90000, currency: 'USD', text: 'Salary: 90000 USD per year', type: 'job' })).toMatchObject({
+      paymentPeriod: 'yearly',
+      normalizedUsdMax: 7500,
+    });
+  });
+
+  it('reads a European range as a yearly figure', () => {
+    const spanish = normalizeSalary({ rawSalary: '45 000 € brutos anuales', type: 'job' });
+    expect(spanish.currency).toBe('EUR');
+    expect(spanish.paymentPeriod).toBe('yearly');
+    expect(spanish.normalizedUsdMax).toBe(Math.round((45000 * RUB_PER.EUR!) / RUB_PER.USD! / 12));
+
+    const dollarRange = normalizeSalary({ rawSalary: '$102,100 - $202,200 per year', type: 'job' });
+    expect(dollarRange.currency).toBe('USD');
+    expect(dollarRange.paymentPeriod).toBe('yearly');
+    expect(dollarRange.normalizedUsdMin).toBe(Math.round(102100 / 12));
+    expect(dollarRange.normalizedUsdMax).toBe(Math.round(202200 / 12));
+  });
+
+  it('does not divide rouble monthly pay and keeps a bare monthly figure monthly', () => {
+    const rub = normalizeSalary({ rawSalary: '150 000 руб. в месяц', currency: 'RUB', type: 'job' });
+    expect(rub.paymentPeriod).toBe('monthly');
+    expect(rub.normalizedUsdMin).toBe(Math.round(150000 / RUB_PER.USD!));
+
+    const dollars = normalizeSalary({ rawSalary: '$8000 a month', budget: 8000, currency: 'USD', type: 'job' });
+    expect(dollars.paymentPeriod).toBe('monthly');
+    expect(dollars.normalizedUsdMax).toBe(8000);
+  });
+
+  it('reads €30.000 as thirty thousand, not thirty', () => {
+    expect(normalizeMoneyText('€30.000')).toBe('€30 000');
+    expect(parseSalaryRange('€30.000')).toEqual({ min: 30000, max: 30000 });
+    const eur = normalizeSalary({ rawSalary: '€30.000', type: 'job' });
+    expect(eur.currency).toBe('EUR');
+    expect(eur.normalizedUsdMax).toBe(Math.round((30000 * RUB_PER.EUR!) / RUB_PER.USD! / 12));
+    // A dot before three digits groups thousands on European boards: «€3.202» is 3 202 €,
+    // the same rule that reads «€30.000». «3.2026» is a number the rule must not touch.
+    expect(normalizeMoneyText('€3.202')).toBe('€3 202');
+    expect(normalizeMoneyText('версия 3.2026')).toBe('версия 3.2026');
+    expect(normalizeMoneyText('€1.500,50')).toBe('€1 500');
   });
 });
 

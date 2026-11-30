@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countFailedInRow, pollBackoffFactor, runSourceHygiene, shouldQuarantineSource, sourceState } from '../src/core/source-health.ts';
+import { countFailedInRow, pollBackoffFactor, runSourceHygiene, shouldQuarantineSource, sourceState, zeroFlowSources } from '../src/core/source-health.ts';
 import type { RunRecord, SourceRecord } from '../src/core/types.ts';
 import { createTestStore } from './helpers.ts';
 
@@ -81,3 +81,48 @@ describe('source state', () => {
     await store.close();
   });
 });
+
+describe('zero flow sources', () => {
+  const healthy = { id: 'a', kind: 'rss', title: 'Busy Feed', enabled: true, config: {}, createdAt: '', updatedAt: '' } as SourceRecord;
+  const quiet = { id: 'b', kind: 'rss', title: 'Quiet Feed', enabled: true, config: {}, createdAt: '', updatedAt: '' } as SourceRecord;
+  const off = { id: 'c', kind: 'rss', title: 'Switched Off', enabled: false, config: {}, createdAt: '', updatedAt: '' } as SourceRecord;
+  const window = (runs: number, inserted: number) => ({ found: inserted, inserted, duplicates: 0, rejected: 0, delivered: 0, errors: 0, runs });
+
+  it('names a source that brought nothing as silent', () => {
+    const silent = zeroFlowSources([
+      { source: quiet, lastRun: { ...run(), inserted: 0, found: 3 }, last24h: window(48, 0) },
+    ], 48);
+    expect(silent).toHaveLength(1);
+    expect(silent[0]!.sourceId).toBe('b');
+  });
+
+  it('leaves a source with posts out of the list', () => {
+    const silent = zeroFlowSources([
+      { source: healthy, lastRun: { ...run(), inserted: 7 }, last24h: window(48, 312) },
+      { source: quiet, lastRun: { ...run(), inserted: 0 }, last24h: window(48, 0) },
+    ], 48);
+    expect(silent.map((item) => item.sourceId)).toEqual(['b']);
+  });
+
+  it('does not call a disabled source silent, and skips one that never ran', () => {
+    const silent = zeroFlowSources([
+      { source: off, lastRun: { ...run(), inserted: 0 }, last24h: window(0, 0) },
+      { source: quiet, last24h: window(0, 0) },
+    ], 48);
+    expect(silent).toEqual([]);
+  });
+
+  it('reads the store without writing to it', async () => {
+    const store = createTestStore();
+    const source = await store.createSource({ kind: 'rss', title: 'Silent Feed' });
+    const at = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    await store.recordRun({ id: 'z1', sourceId: source.id, startedAt: at, finishedAt: at, found: 4, inserted: 0, duplicates: 4, rejected: 0, delivered: 0 });
+    const before = await store.listSources();
+    const silent = zeroFlowSources(await store.getSourceHealth(), 48);
+    const after = await store.listSources();
+    expect(silent.map((item) => item.sourceId)).toContain(source.id);
+    expect(after).toEqual(before);
+    await store.close();
+  });
+});
+
