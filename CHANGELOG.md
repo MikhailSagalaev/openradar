@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.90.1 - 2026-12-01
+
+- **JobPosting for json boards**: `leadFromItem` now takes the employer from the row (`text: ['company', ...]`), not only from the static `config.company` override. Boards like Jobbie published a hiringOrganization of the aggregator instead of the employer, so their vacancies lost JobPosting; the company field of the feed is now used when no override is set.
+- **AI crawlers in usage analytics**: `classifyUa` tells Perplexity, Gemini and other model user-agents apart from a generic bot, so `api_usage_daily.client` shows which AI assistant reached the hub.
+
 ## 0.88.0 — 2026-11-27
 
 - **`/review` header & mobile layout fix**: reset `.review-nav .back` bottom margin and min-height so `← Все заказы`, `·`, and `Все направления` align on a single baseline without vertical offset; removed the 200px forced min-width on `.review-picker`, added the dropdown chevron SVG and styled search input in `directionPicker`, and kept `.review-nav` compact on mobile (`<= 859px`) without stacking or colliding with `Разбор постов` and `Как оценивать`.
