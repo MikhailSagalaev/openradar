@@ -102,6 +102,13 @@ export function leadFromItem(source: SourceRecord, config: JsonBoardConfig, item
   // under 100 must not be dropped by the numeric range parser.
   const publishedPay = config.salary ? textOf(valueAt(item, config.salary)) : '';
   const published = config.published ? valueAt(item, config.published) : undefined;
+  // A board that names the employer per row (`text: ['company', ...]`, Jobbie and the
+  // other presets) keeps it in a field, not in the static `config.company` override.
+  // Without it the lead has no employer, so it loses hiringOrganization and JobPosting.
+  const companyPath = config.company
+    ? undefined
+    : config.text.find((path) => path === 'company' || path.endsWith('.company'));
+  const company = config.company || (companyPath ? textOf(valueAt(item, companyPath)) : '') || undefined;
   return {
     sourceId: source.id,
     type: 'job',
@@ -109,7 +116,7 @@ export function leadFromItem(source: SourceRecord, config: JsonBoardConfig, item
     url: fillTemplate(config.link, item),
     title,
     text: [title, ...parts].join('\n\n').slice(0, MAX_TEXT),
-    author: config.company,
+    author: company,
     city: remote ? 'Онлайн' : city || undefined,
     isRemote: remote,
     // A board that states its currency (Dreamwork: USD) says so on the lead itself;
