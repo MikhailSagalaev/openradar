@@ -32,6 +32,9 @@ export function classifyUa(ua: string | undefined): string {
   if (s.includes('codex') || s.includes('chatgpt') || s.includes('openai')) return 'openai';
   if (s.includes('cursor')) return 'cursor';
   if (s.includes('copilot')) return 'copilot';
+  if (s.includes('perplexity')) return 'perplexity';
+  if (s.includes('gemini') || s.includes('google-extended')) return 'gemini';
+  if (s.includes('mistral') || s.includes('deepseek') || s.includes('qwen') || s.includes('kimi')) return 'other-ai';
   if (/bot|spider|crawl|slurp|headless/.test(s)) return 'bot';
   if (s.includes('mozilla')) return 'browser';
   if (/curl|wget|python|node|go-http|axios|okhttp|java\//.test(s)) return 'script';
