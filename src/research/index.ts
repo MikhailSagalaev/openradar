@@ -9,6 +9,9 @@
  * arrive a little late.
  */
 import type { ResearchDailyRow, Store } from '../core/store.ts';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { SOURCE_PRESETS, presetSource } from '../sources/presets.ts';
 import { OTHER_ROLE, roleDef, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { TECH_ROLES } from './report.ts';
@@ -442,6 +445,39 @@ const CACHE_MS = 60 * 60_000;
 
 let building: Promise<OpenradarIndex> | undefined;
 
+/**
+ * The built index is kept on disk too. The daily counts it is made of survive restarts, but the
+ * first build after one still re-reads a month of posts and took 50 s on production, while the
+ * report page has a snapshot. Same shape, same gzip, same 26-hour freshness rule.
+ */
+const SNAPSHOT_FILE = join('data', 'cache', 'openradar-index.json.gz');
+
+export function saveIndexSnapshot(dir = '.'): void {
+  if (!cached) return;
+  try {
+    const file = join(dir, SNAPSHOT_FILE);
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, gzipSync(Buffer.from(JSON.stringify({ at: cached.at, index: cached.index })), { level: 6 }));
+    renameSync(tmp, file);
+  } catch {
+    // A snapshot is a convenience: a full disk must not break the index.
+  }
+}
+
+/** Load a snapshot written by saveIndexSnapshot, if it is fresh enough to show. */
+export function loadIndexSnapshot(now: Date = new Date(), dir = '.'): boolean {
+  try {
+    const raw = JSON.parse(gunzipSync(readFileSync(join(dir, SNAPSHOT_FILE))).toString('utf8')) as { at?: number; index?: OpenradarIndex };
+    if (!raw.at || !raw.index) return false;
+    if (now.getTime() - raw.at > 26 * 60 * 60_000) return false;
+    cached = { at: raw.at, index: raw.index };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function resetIndexCache(): void {
   cached = undefined;
   building = undefined;
@@ -465,6 +501,7 @@ async function buildOpenradarIndex(store: Store, now: Date, options: DeriveOptio
   const rows = (await store.listResearchDaily?.(PANEL_START, now.toISOString().slice(0, 10))) ?? [];
   const index = buildIndex(rows, now);
   cached = { at: now.getTime(), index };
+  saveIndexSnapshot();
   return index;
 }
 
