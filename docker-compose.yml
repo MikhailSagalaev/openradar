@@ -1,12 +1,13 @@
-services:
+﻿services:
   postgres:
     # A new major version takes a new volume: scripts/pg-upgrade.sh moves the data over.
     # ParadeDB bundles Tantivy BM25 (pg_search), pg_analytics and pgvector in PostgreSQL.
     # Pinned, not latest-pg18: a pg_search upgrade can need `ALTER EXTENSION pg_search UPDATE`
     # or a BM25 reindex, so it should land deliberately, not with whatever image was pulled. CI tests this same tag
-    # (PARADEDB_IMAGE in .github/workflows/ci.yml); bump both together. 0.26.5-pg18 is the exact
-    # image (same digest) the production node ran as latest-pg18 when the pin was introduced.
-    image: ${RADAR_PG_IMAGE:-paradedb/paradedb:0.26.5-pg18}
+    # (PARADEDB_IMAGE in .github/workflows/ci.yml); bump both together. 0.27.1-pg18 is the first
+    # release that pushes an OR of indexable filters into a BitmapOr (#4678), which is what our feed
+    # search needs. Its prebuilt packages require PostgreSQL 18.7, so the image carries that point release.
+    image: ${RADAR_PG_IMAGE:-paradedb/paradedb:0.27.1-pg18}
     container_name: radar_postgres
     restart: unless-stopped
     mem_limit: ${RADAR_PG_MEM_LIMIT:-1g}
@@ -44,7 +45,7 @@ services:
     build: .
     container_name: radar_app
     restart: unless-stopped
-    # A ceiling well above the usual 400–700 MB: the hub may share its server, and a runaway
+    # A ceiling well above the usual 400вЂ“700 MB: the hub may share its server, and a runaway
     # process must not take the neighbours' memory. The heap stops a little below it.
     mem_limit: ${RADAR_MEM_LIMIT:-2g}
     depends_on:
@@ -76,3 +77,4 @@ volumes:
   # PostgreSQL 17 data of 0.42 and earlier; kept for a rollback, unused by the services.
   radar_pgdata:
   radar_pgdata18:
+
