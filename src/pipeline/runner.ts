@@ -38,6 +38,8 @@ const USER_TELEGRAM_CHECK_MS = 5 * 60 * 1000;
 const VISA_SPONSORS_INTERVAL_MS = 15 * 60 * 1000;
 /** The Bank of Russia publishes once a day; the rates of a month never change after it. */
 const FX_RATES_CHECK_MS = 60 * 60 * 1000;
+/** Full 30-day research report build is heavy (~200k rows); background pre-warming once an hour is plenty. */
+const RESEARCH_REFRESH_MS = 60 * 60 * 1000;
 
 export class PollRunner {
   private timer: NodeJS.Timeout | undefined;
@@ -64,6 +66,7 @@ export class PollRunner {
   private visaSponsorsRunning = false;
   private lastVisaSponsorsAt = 0;
   private lastFxCheckAt = 0;
+  private lastResearchAt = 0;
   private lastUserTelegramAt = 0;
   private userTelegramRunning = false;
 
@@ -147,11 +150,14 @@ export class PollRunner {
           this.logger.warn('Bank of Russia rates not saved', { error: error instanceof Error ? error.message : String(error) });
         });
       }
-      void liveReport(this.deps.store, new Date(), { useModel })
-        .then(() => openradarIndex(this.deps.store, new Date(), { useModel }))
-        .catch((error: unknown) => {
-          this.logger.warn('research report build failed', { error: error instanceof Error ? error.message : String(error) });
-        });
+      if (Date.now() - this.lastResearchAt >= RESEARCH_REFRESH_MS) {
+        this.lastResearchAt = Date.now();
+        void liveReport(this.deps.store, new Date(), { useModel })
+          .then(() => openradarIndex(this.deps.store, new Date(), { useModel }))
+          .catch((error: unknown) => {
+            this.logger.warn('research report build failed', { error: error instanceof Error ? error.message : String(error) });
+          });
+      }
 
       if (this.deliverSubscriptions) {
         try {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.90.2
+
+- **Postgres & ParadeDB query optimization (`migrations/052_performance_indexes.sql`)**: enabled ParadeDB `TopKScanExecState` for BM25 `sort=new` queries (`(id::pdb.literal)` + `id COLLATE "C" DESC`), added `(direction::pdb.literal)`, `(grade::pdb.literal)` and numeric fields to `idx_leads_paradedb`; added `idx_leads_model_queue`, `idx_leads_liveness_host`, `idx_leads_skills_lower_gin`, `idx_leads_need_direction`, `idx_leads_need_grade`, and `idx_model_decisions_unapplied`; dropped dead `idx_leads_community_score` and `idx_leads_title_trgm`; disabled unused `search_vector` trigger work on `pg_search` nodes.
+- **Background & endpoint load reduction**: rewrote `listLeadsForModel`, `listLeadsToCheck`, `listLeadsToDecide`, and skill filters to use the new indexes; added guest `Cache-Control: public` + `Vary` on `/feed.rss` and `/employers*`; cached guest `similar` leads on `/leads/:id`, `/review` directions, `/health` source health summary, and throttled background `liveReport` refresh to hourly.
+- **Postgres & nginx budgets**: added `paradedb.planner_warnings = 'off'`, `jit = off`, `random_page_cost = 1.1`, `effective_io_concurrency = 200` to `scripts/pg-memory-budgets.sh` and tightened `radar_seo_tools` in `docs/nginx-bots.conf`.
+
 ## 0.90.1 - 2026-12-01
 
 - **JobPosting for json boards**: `leadFromItem` now takes the employer from the row (`text: ['company', ...]`), not only from the static `config.company` override. Boards like Jobbie published a hiringOrganization of the aggregator instead of the employer, so their vacancies lost JobPosting; the company field of the feed is now used when no override is set.

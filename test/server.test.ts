@@ -973,6 +973,39 @@ describe('http server', () => {
     expect(memberLeads.headers.get('cache-control') ?? '').not.toContain('public');
   });
 
+  it('marks anonymous /feed.rss, /employers and /employers/:key public for edge microcache, signed-in private', async () => {
+    const runtime = makeRuntime({ RADAR_PUBLIC_READ: true, RADAR_LEAD_CACHE_SEC: 60 });
+    const app = createApp(runtime);
+    const source = await runtime.store.createSource({ kind: 'rss', title: 'Feed' });
+    await runtime.store.insertLead({
+      id: 'rss-employer-lead', sourceId: source.id, externalId: 'rss-employer-lead', titleKey: 'rss-employer-lead', fingerprint: 'fp-rss-employer-lead',
+      type: 'job', company: 'Acme Corp', companyKey: 'acme',
+      title: 'Backend developer', text: 'Ищем Backend разработчика. Навыки: #Go.', skills: ['Go'],
+      status: 'new', score: 60, reasons: [], createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+    });
+
+    const rssGuest = await app.request('/feed.rss');
+    expect(rssGuest.status).toBe(200);
+    expect(rssGuest.headers.get('cache-control')).toBe('public, max-age=180');
+
+    const empListGuest = await app.request('/employers');
+    expect(empListGuest.status).toBe(200);
+    expect(empListGuest.headers.get('cache-control')).toBe('public, max-age=300');
+
+    const empPageGuest = await app.request('/employers/acme');
+    expect(empPageGuest.status).toBe(200);
+    expect(empPageGuest.headers.get('cache-control')).toBe('public, max-age=300');
+
+    const session = await makeUserSession(runtime, 'rss-reader');
+    const rssMember = await app.request('/feed.rss', { headers: { cookie: `radar_session=${session}` } });
+    expect(rssMember.status).toBe(200);
+    expect(rssMember.headers.get('cache-control') ?? '').not.toContain('public');
+
+    const empPageMember = await app.request('/employers/acme', { headers: { cookie: `radar_session=${session}` } });
+    expect(empPageMember.status).toBe(200);
+    expect(empPageMember.headers.get('cache-control') ?? '').not.toContain('public');
+  });
+
   it('adds analytics and console verification only when configured', async () => {
     const plain = createApp(makeRuntime({ RADAR_PUBLIC_READ: true }));
     const plainRes = await plain.request('/', { headers: { accept: 'text/html' } });

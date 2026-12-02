@@ -670,7 +670,7 @@ export class PostgresStore implements Store {
          LEFT JOIN model_decisions d ON d.lead_id = l.id AND d.version = $2
         WHERE d.lead_id IS NULL
           AND l.status <> 'rejected'
-          AND COALESCE(l.state, 'active') = 'active'
+          AND l.state = 'active'
           AND l.archived_at IS NULL
           AND l.created_at >= now() - interval '14 days'
           AND COALESCE(l.source_visibility, 'public') <> 'private'
@@ -1373,11 +1373,11 @@ export class PostgresStore implements Store {
           ? `(score::double precision + EXTRACT(EPOCH FROM (created_at AT TIME ZONE 'UTC')) / ${3600 / SCORE_DECAY_PER_HOUR === 21600 ? '21600.0' : 3600 / SCORE_DECAY_PER_HOUR}) DESC, created_at DESC, id DESC`
           : options.sort === 'budget'
             ? 'COALESCE(normalized_usd_max, normalized_usd_min) DESC NULLS LAST, created_at DESC, id DESC'
-            : options.sort === 'relevance' && queryTsIdx !== undefined
-              ? (this.hasPgSearch
-                  ? `paradedb.score(id) DESC`
-                  : `ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', search_vector, websearch_to_tsquery('russian', $${queryTsIdx}) || websearch_to_tsquery('english', $${queryTsIdx})) DESC, created_at DESC, id DESC`)
-              : 'created_at DESC, id DESC';
+              : options.sort === 'relevance' && queryTsIdx !== undefined
+                ? (this.hasPgSearch
+                    ? `paradedb.score(id) DESC`
+                    : `ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', search_vector, websearch_to_tsquery('russian', $${queryTsIdx}) || websearch_to_tsquery('english', $${queryTsIdx})) DESC, created_at DESC, id DESC`)
+                : (this.hasPgSearch && queryTsIdx !== undefined ? 'created_at DESC, id COLLATE "C" DESC' : 'created_at DESC, id DESC');
     const offset = Math.max(0, Math.min(Math.floor(options.offset ?? 0), 10_000));
     const query = `SELECT * FROM leads ${whereClause} ORDER BY ${order} LIMIT $${idx}${offset ? ` OFFSET ${offset}` : ''}`;
 
@@ -1463,13 +1463,13 @@ export class PostgresStore implements Store {
     }
     if (options.skill && options.skill.trim()) {
       conditions.push(
-        `EXISTS (SELECT 1 FROM jsonb_array_elements_text(skills_json) AS s(skill) WHERE lower(s.skill) = lower($${idx++}))`,
+        `lead_skills_lower(skills_json) @> ARRAY[lower($${idx++})]`,
       );
       params.push(options.skill.trim());
     }
     if (options.skillsAny?.length) {
       conditions.push(
-        `EXISTS (SELECT 1 FROM jsonb_array_elements_text(skills_json) AS s(skill) WHERE lower(s.skill) = ANY($${idx++}::text[]))`,
+        `lead_skills_lower(skills_json) && $${idx++}::text[]`,
       );
       params.push(options.skillsAny.map((skill) => skill.toLowerCase()));
     }
@@ -3105,17 +3105,25 @@ export class PostgresStore implements Store {
   async listLeadsToCheck(options: { hosts: string[]; limit: number; createdAfter: string }): Promise<Array<Pick<Lead, 'id' | 'url' | 'createdAt' | 'type'>>> {
     if (!options.hosts.length) return [];
     // Fresh posts close fastest: every 6 hours in the first two days, daily for a week, then every three days.
+    // LATERAL per host lets Postgres walk idx_leads_liveness_host in index order and stop at LIMIT per host.
     const result = await this.pool.query(
-      `SELECT id, url, created_at, type FROM leads
-        WHERE state = 'active' AND url IS NOT NULL AND created_at >= $1::timestamptz
-          AND lower(substring(url from '^https?://([^/:]+)')) = ANY($2::text[])
-          AND (checked_at IS NULL OR checked_at < NOW() - CASE
-                WHEN created_at > NOW() - INTERVAL '2 days' THEN INTERVAL '6 hours'
-                WHEN created_at > NOW() - INTERVAL '7 days' THEN INTERVAL '1 day'
-                ELSE INTERVAL '3 days' END)
-        ORDER BY checked_at NULLS FIRST, created_at DESC
+      `SELECT r.id, r.url, r.created_at, r.type
+         FROM unnest($2::text[]) AS h(host)
+         CROSS JOIN LATERAL (
+           SELECT id, url, created_at, type, checked_at FROM leads
+            WHERE state = 'active' AND url IS NOT NULL
+              AND lower(substring(url from '^https?://([^/:]+)')) = h.host
+              AND created_at >= $1::timestamptz
+              AND (checked_at IS NULL OR checked_at < NOW() - CASE
+                    WHEN created_at > NOW() - INTERVAL '2 days' THEN INTERVAL '6 hours'
+                    WHEN created_at > NOW() - INTERVAL '7 days' THEN INTERVAL '1 day'
+                    ELSE INTERVAL '3 days' END)
+            ORDER BY checked_at NULLS FIRST, created_at DESC
+            LIMIT $3
+         ) r
+        ORDER BY r.checked_at NULLS FIRST, r.created_at DESC
         LIMIT $3`,
-      [options.createdAfter, options.hosts, options.limit],
+      [options.createdAfter, options.hosts.map((h) => h.toLowerCase()), options.limit],
     );
     return result.rows.map((r) => ({ id: r.id, url: r.url, createdAt: new Date(r.created_at).toISOString(), type: r.type }));
   }
@@ -3250,22 +3258,52 @@ export class PostgresStore implements Store {
   async listLeadsForModel(options: { limit: number; since: string; version: number; withPayFirst?: boolean }): Promise<Array<Pick<Lead, 'id' | 'title' | 'text' | 'type'>>> {
     // Production queue: no normalized pay yet, but the text still hints at money — skip the ~47% already filled by rules.
     // Calibration (withPayFirst) keeps the old broader set so agreement with rules can be scored.
-    const money = `(title || E'\\n' || left(text, 2500)) ~* '(₽|\\$|€|руб|usd|eur|оклад|бюджет|з[./\\s]?п\\b|тысяч|\\d[\\d\\s\\u00a0]{2,}[кk]\\b)'`;
-    const target = options.withPayFirst
-      ? 'TRUE'
-      : `normalized_usd_min IS NULL AND normalized_usd_max IS NULL AND ${money}`;
-    const result = await this.pool.query(
-      `SELECT id, title, left(text, 2500) AS text, type FROM leads
-        WHERE created_at >= $1::timestamptz
-          AND state NOT IN ('hidden_junk', 'hidden_scam') AND status NOT IN ('rejected', 'failed')
-          AND COALESCE((metadata_json->'model'->>'v')::int, 0) < $2
-          AND (${target})
-        ORDER BY (type = 'gig') DESC, (title ~ '[А-Яа-яЁё]') DESC,
-          (normalized_usd_min IS NULL AND normalized_usd_max IS NULL) ${options.withPayFirst ? 'ASC' : 'DESC'}, created_at DESC
-        LIMIT $3`,
-      [options.since, options.version, options.limit],
-    );
-    return result.rows.map((r) => ({ id: r.id, title: r.title, text: r.text, type: r.type === 'job' ? 'job' : 'gig' }));
+    const moneyRegex = `(₽|\\$|€|руб|usd|eur|оклад|бюджет|з[./\\s]?п\\b|тысяч|\\d[\\d\\s\\u00a0]{2,}[кk]\\b)`;
+    if (options.withPayFirst) {
+      const result = await this.pool.query(
+        `SELECT id, title, left(text, 2500) AS text, type FROM leads
+          WHERE created_at >= $1::timestamptz
+            AND state NOT IN ('hidden_junk', 'hidden_scam') AND status NOT IN ('rejected', 'failed')
+            AND COALESCE((metadata_json->'model'->>'v')::int, 0) < $2
+          ORDER BY (type = 'gig') DESC, (title ~ '[А-Яа-яЁё]') DESC,
+            (normalized_usd_min IS NULL AND normalized_usd_max IS NULL) ASC, created_at DESC
+          LIMIT $3`,
+        [options.since, options.version, options.limit],
+      );
+      return result.rows.map((r) => ({ id: r.id, title: r.title, text: r.text, type: r.type === 'job' ? 'job' : 'gig' }));
+    }
+
+    // Walk idx_leads_model_queue per (v, type) in created_at DESC order so Postgres stops
+    // immediately after finding `limit` candidates instead of scanning & sorting 300k+ rows.
+    const collected: Array<{ id: string; title: string; text: string; type: 'job' | 'gig' }> = [];
+    const seen = new Set<string>();
+    const sampleLimit = Math.max(options.limit * 4, 40);
+    for (const leadType of ['gig', 'job'] as const) {
+      for (let v = 0; v < options.version && collected.length < options.limit; v++) {
+        const res = await this.pool.query(
+          `SELECT id, title, left(text, 2500) AS text, type FROM leads
+            WHERE created_at >= $1::timestamptz
+              AND state NOT IN ('hidden_junk', 'hidden_scam') AND status NOT IN ('rejected', 'failed')
+              AND normalized_usd_min IS NULL AND normalized_usd_max IS NULL
+              AND COALESCE((metadata_json->'model'->>'v')::int, 0) = $2
+              AND type = $3
+              AND (title || E'\\n' || left(text, 2500)) ~* $4
+            ORDER BY created_at DESC
+            LIMIT $5`,
+          [options.since, v, leadType, moneyRegex, sampleLimit],
+        );
+        const rows = res.rows
+          .map((r) => ({ id: String(r.id), title: String(r.title), text: String(r.text), type: (r.type === 'job' ? 'job' : 'gig') as 'job' | 'gig' }))
+          .sort((a, b) => Number(/[А-Яа-яЁё]/.test(b.title)) - Number(/[А-Яа-яЁё]/.test(a.title)));
+        for (const row of rows) {
+          if (seen.has(row.id)) continue;
+          seen.add(row.id);
+          collected.push(row);
+          if (collected.length >= options.limit) break;
+        }
+      }
+    }
+    return collected;
   }
 
   async saveLeadModelFacts(id: string, stored: unknown, options?: { applyToLead?: boolean }): Promise<void> {

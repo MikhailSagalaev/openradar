@@ -1510,7 +1510,7 @@ export function createApp(runtime: Runtime): Hono {
   const sourceHealthSummary = async (c: Context, runtime: Runtime) => {
     let health: SourceHealth[];
     try {
-      health = await runtime.store.getSourceHealth();
+      health = await cachedSourceHealth();
     } catch {
       // A monitor that cannot read the store still gets the rest of /health.
       return undefined;
@@ -1554,6 +1554,39 @@ export function createApp(runtime: Runtime): Hono {
     });
     leadCardCache.set(key, { at: Date.now(), html });
     return html;
+  };
+
+  // Similar leads on /leads/:id depend only on (type, lang, skill) for guests; caching them
+  // for 10 minutes keeps crawler sweeps of unique UUID cards from hitting the DB per card.
+  const SIMILAR_TTL_MS = 10 * 60_000;
+  const similarCache = new Map<string, { at: number; value: Promise<Lead[]> }>();
+  const cachedSimilarLeads = (viewer: Viewer, lead: Lead): Promise<Lead[]> => {
+    const langKey = /[а-яё]/i.test(lead.title) ? 'ru' : 'en';
+    const mainSkill = lead.skills?.[0];
+    const query = () =>
+      feedFor(runtime, viewer, {
+        limit: 6,
+        type: lead.type,
+        skill: mainSkill,
+        ...filterOptions({ sort: 'score', remote: false }),
+        // A Russian card lists Russian work: one shared skill does not make an English post similar.
+        language: langKey,
+      });
+    if (viewer.tier !== 'guest') return query();
+    const key = `${lead.type}:${langKey}:${(mainSkill ?? '').toLowerCase()}`;
+    const hit = similarCache.get(key);
+    if (hit && Date.now() - hit.at < SIMILAR_TTL_MS) return hit.value;
+    if (similarCache.size > 1000) {
+      const now = Date.now();
+      for (const [k, v] of similarCache) if (now - v.at >= SIMILAR_TTL_MS) similarCache.delete(k);
+      if (similarCache.size > 1000) similarCache.clear();
+    }
+    const value = query().catch((error) => {
+      similarCache.delete(key);
+      throw error;
+    });
+    similarCache.set(key, { at: Date.now(), value });
+    return value;
   };
 
   // «За сутки найдено N»: leads of the last 24 h this viewer can see, refreshed every 10 minutes per tier.
@@ -1727,7 +1760,7 @@ export function createApp(runtime: Runtime): Hono {
 
   // Readers go through posts of a direction. Answers are data: they never hide a post.
   const directionItems = async (lang: SupportedLang = 'ru'): Promise<Array<{ slug: string; label: string; total: number }>> =>
-    ((await runtime.store.listDirections?.()) ?? []).map((item) => ({ ...item, label: roleLabel(item.slug, lang) }));
+    (await popularDirections(lang)).map((item) => ({ slug: item.slug, label: item.label, total: item.count ?? 0 }));
   app.get('/review', rateLimit({ windowMs: 60_000, max: 120 }), async (c) => {
     const user = await currentUser(c, runtime);
     const lang = resolveLang(c);
@@ -2553,14 +2586,9 @@ export function createApp(runtime: Runtime): Hono {
         ? await runtime.store.getUserVote(lead.id, user.id)
         : null;
       // Similar: same type and main skill, best of the last week, as this viewer may see them.
-      const similar = (await feedFor(runtime, viewer, {
-        limit: 5,
-        type: lead.type,
-        skill: lead.skills?.[0],
-        ...filterOptions({ sort: 'score', remote: false }),
-        // A Russian card lists Russian work: one shared skill does not make an English post similar.
-        language: /[а-яё]/i.test(lead.title) ? 'ru' : 'en',
-      })).filter((item) => item.id !== lead.id).slice(0, 4);
+      const similar = (await cachedSimilarLeads(viewer, lead))
+        .filter((item) => item.id !== lead.id)
+        .slice(0, 4);
       const sightings = ((await runtime.store.listLeadSightings?.(lead.id)) ?? []).filter((s) => s.url !== lead.url);
       return renderLeadPage({
         similar,
@@ -3673,7 +3701,8 @@ export function createApp(runtime: Runtime): Hono {
       ? (rawStatus as LeadStatus)
       : undefined;
 
-    const leads = await feedFor(runtime, await viewerFromRequest(c, runtime), {
+    const viewer = await viewerFromRequest(c, runtime);
+    const leads = await feedFor(runtime, viewer, {
       limit: 50,
       query: q || undefined,
       type,
@@ -3695,8 +3724,16 @@ export function createApp(runtime: Runtime): Hono {
       feedUrl,
     });
 
+    const anonymous = viewer.tier === 'guest' && !getCookie(c, 'radar_session');
+    const rssCacheSec = Math.max(runtime.env.RADAR_LEAD_CACHE_SEC, 180);
     return c.text(xml, 200, {
       'content-type': 'application/rss+xml; charset=utf-8',
+      ...(anonymous && runtime.env.RADAR_LEAD_CACHE_SEC > 0
+        ? {
+            'cache-control': `public, max-age=${rssCacheSec}`,
+            vary: 'Accept-Encoding, Cookie, Authorization, X-Radar-Token',
+          }
+        : {}),
     });
   };
 
@@ -4115,6 +4152,7 @@ export function createApp(runtime: Runtime): Hono {
   app.get('/employers', rateLimit({ windowMs: 60_000, max: 60 }), async (c) => {
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');
     const lang = resolveLang(c);
+    const viewer = await viewerFromRequest(c, runtime);
     const query = (c.req.query('q') ?? '').trim().slice(0, 80) || undefined;
     let employers: EmployerSummary[];
     if (query) {
@@ -4124,6 +4162,10 @@ export function createApp(runtime: Runtime): Hono {
         employersCache = { at: Date.now(), rows: (await runtime.store.listEmployers?.({ limit: 300, minPosts: EMPLOYER_MIN_POSTS })) ?? [] };
       }
       employers = employersCache.rows;
+    }
+    if (viewer.tier === 'guest' && !getCookie(c, 'radar_session') && runtime.env.RADAR_LEAD_CACHE_SEC > 0) {
+      c.header('Cache-Control', 'public, max-age=300');
+      c.header('Vary', 'Accept-Language, Cookie, Accept-Encoding');
     }
     return c.html(renderEmployersPage({ baseUrl: seoBaseUrl(c), version: VERSION, auth: await getAuthDisplay(c, runtime), lang, employers, query }));
   });
@@ -4137,6 +4179,10 @@ export function createApp(runtime: Runtime): Hono {
     const known = open[0]?.company ?? (await runtime.store.employerName?.(key));
     if (!known) return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 404);
     const viewer = await viewerFromRequest(c, runtime);
+    if (viewer.tier === 'guest' && !getCookie(c, 'radar_session') && runtime.env.RADAR_LEAD_CACHE_SEC > 0) {
+      c.header('Cache-Control', 'public, max-age=300');
+      c.header('Vary', 'Accept-Language, Cookie, Accept-Encoding');
+    }
     const visible = open.filter((lead) => viewerCanSeeLead(viewer, lead, runtime.access));
     const often = (values: string[], limit: number): string[] => {
       const counts = new Map<string, number>();
