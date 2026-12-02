@@ -45,20 +45,29 @@ CREATE INDEX IF NOT EXISTS idx_leads_model_queue
 DROP INDEX IF EXISTS idx_leads_community_score;
 DROP INDEX IF EXISTS idx_leads_title_trgm;
 
--- 6. ParadeDB-only: stop updating search_vector (1.1 GB dead TOAST on pg_search nodes)
+-- 6. Allow ParadeDB hubs to opt out of tsvector maintenance via radar.skip_search_vector = 'on'
+--    (applied by scripts/pg-memory-budgets.sh) while keeping tsvector active for fallback/tests,
 --    and rebuild idx_leads_paradedb with literal id/direction/grade + numeric fields for TopK.
+CREATE OR REPLACE FUNCTION leads_search_vector_trigger() RETURNS trigger AS $$
+BEGIN
+  IF current_setting('radar.skip_search_vector', true) = 'on' THEN
+    NEW.search_vector := NULL;
+    RETURN NEW;
+  END IF;
+  NEW.search_vector := leads_generate_search_vector(
+    NEW.title,
+    NEW.skills_json,
+    NEW.direction,
+    NEW.category,
+    NEW.text
+  );
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
 DO $do$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_search') THEN
-    EXECUTE $fn$
-      CREATE OR REPLACE FUNCTION leads_search_vector_trigger() RETURNS trigger AS $t$
-      BEGIN
-        NEW.search_vector := NULL;
-        RETURN NEW;
-      END;
-      $t$ LANGUAGE plpgsql;
-    $fn$;
-    EXECUTE 'DROP INDEX IF EXISTS idx_leads_search_vector';
     EXECUTE 'DROP INDEX IF EXISTS idx_leads_paradedb';
     EXECUTE 'CREATE INDEX idx_leads_paradedb ON leads USING bm25 (
       (id::pdb.literal),

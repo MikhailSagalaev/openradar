@@ -30,6 +30,7 @@ psql -v ON_ERROR_STOP=1 \
   -c "ALTER DATABASE \"$PG_DB\" SET jit = off" \
   -c "ALTER DATABASE \"$PG_DB\" SET random_page_cost = 1.1" \
   -c "ALTER DATABASE \"$PG_DB\" SET effective_io_concurrency = 200" \
+  -c "ALTER DATABASE \"$PG_DB\" SET radar.skip_search_vector = 'on'" \
   -c "ALTER ROLE \"$PG_USER\" SET statement_timeout = '120s'" \
   -c "ALTER ROLE \"$PG_USER\" SET idle_in_transaction_session_timeout = '60s'" \
   -c "ALTER ROLE \"$PG_USER\" SET idle_session_timeout = '10min'"
