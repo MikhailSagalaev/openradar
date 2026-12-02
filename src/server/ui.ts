@@ -2617,7 +2617,7 @@ ${input.body}
     <div class="footer-col">
       <div class="footer-col-title">${escapeHtml(lang === 'ru' ? 'Участвовать' : 'Contribute')}</div>
       <div class="footer-links-grid">
-        <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(lang === 'ru' ? 'GitHub — поставить звезду' : 'GitHub — star the project')}</a>
         <a href="/contribute">${escapeHtml(lang === 'ru' ? 'Запустить свой узел' : 'Run your own node')}</a>
         <a href="/contribute">${escapeHtml(lang === 'ru' ? 'Предложить источник' : 'Suggest a source')}</a>
         <a href="${REPO_URL}/issues" target="_blank" rel="noopener noreferrer">${escapeHtml(lang === 'ru' ? 'Сообщить о проблеме' : 'Report a problem')}</a>

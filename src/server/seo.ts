@@ -945,6 +945,22 @@ export function renderAboutPage(options: { baseUrl: string; version: string; aut
       'query-input': 'required name=search_term_string',
     },
   };
+  const application = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'openradar',
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'Web',
+    url: `${baseUrl}/`,
+    description,
+    license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+    codeRepository: REPO_URL,
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'RUB',
+    },
+  };
   return layout({
     auth: options.auth,
     title: 'О проекте',
@@ -953,7 +969,7 @@ export function renderAboutPage(options: { baseUrl: string; version: string; aut
     head: `<meta name="description" content="${escapeHtml(description)}">
 <meta property="og:description" content="${escapeHtml(description)}">
 <link rel="canonical" href="${escapeHtml(baseUrl)}/about">
-${ldScripts(organization, breadcrumbsJsonLd(baseUrl, [['openradar', '/'], ['О проекте', '/about']]))}`,
+${ldScripts(organization, application, breadcrumbsJsonLd(baseUrl, [['openradar', '/'], ['О проекте', '/about']]))}`,
   });
 }
 

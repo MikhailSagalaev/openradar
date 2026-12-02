@@ -20,6 +20,8 @@
 
 openradar is an open base of job vacancies and freelance orders in IT, digital and creative industries. Parsers, nodes and people add posts from boards, career sites, RSS feeds, Telegram channels and email alerts; the hub merges duplicates and keeps one clean feed.
 
+**Scale, last 30 days (2 Nov – 2 Dec 2026):** 298,151 posts ingested, 109,819 vacancies, 11,137 freelance orders, 38,255 companies. IT and digital are 36.7% of the last 7 days. Numbers come from the live feed itself: [openradar.fun/research](https://openradar.fun/research).
+
 Job seekers should not have to pay for subscriptions to parsers or for responding to a vacancy. openradar has no paid tier: the contacts are in the post, and you write to the client directly. Anyone can run their own copy.
 
 **Live hub:** [openradar.fun](https://openradar.fun) · **Want to help?** Start with [CONTRIBUTING.md](CONTRIBUTING.md): one board, one adapter, one pull request.
@@ -35,7 +37,7 @@ Job seekers should not have to pay for subscriptions to parsers or for respondin
 - **Browser extension.** Sign in with GitHub once, then add a vacancy or an order from any site in one click; it also shows what similar work usually pays and whether the pay on the page is below, within or above it. Includes 1-click **X-Ray Direct Outreach** to locate engineering leads and hiring managers across LinkedIn, Telegram, Habr and GitHub.
 - **Votes and submissions.** Signed-in users mark leads as useful, junk, scam or closed, and add posts by link.
 - **Market research.** [openradar.fun/research](https://openradar.fun/research): pay in vacancies and order budgets by role, grade, language, city and skill, with medians, quartiles and sample sizes. Monthly reports are frozen so they can be cited; the data is open under CC BY 4.0 (CSV and JSON). How it is counted: [methodology](https://openradar.fun/research/methodology).
-- **Connect an agent in one line:** `claude mcp add --transport http openradar https://openradar.fun/mcp` (or `gemini extensions install https://github.com/MikhailSagalaev/openradar`). Cursor, OpenCode, VS Code, Codex, Qwen Code and Kimi CLI: [docs/MCP.md](docs/MCP.md).
+- **Connect an agent in one line:** `claude mcp add --transport http openradar https://openradar.fun/mcp` (or `gemini extensions install https://github.com/MikhailSagalaev/openradar`). Cursor: [one-click install](cursor://anysphere.cursor-deeplink/mcp/install?name=openradar&config=eyJ1cmwiOiJodHRwczovL29wZW5yYWRhci5mdW4vbWNwIn0=). OpenCode, VS Code, Codex, Qwen Code and Kimi CLI: [docs/MCP.md](docs/MCP.md).
 - **RSS for any query**, an HTTP API and an MCP server over the same feed (including `xray_generate_dorks` for AI agent sourcing).
 - **Your own node.** Run it at home or on a server, connect your sources, filters and notifications (Telegram, webhook). Nothing leaves the node unless you share a source.
 
