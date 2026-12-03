@@ -1185,6 +1185,123 @@ const BASE_PRESETS: SourcePreset[] = [
   { id: 'tg-seojobs', kind: 'telegram', title: 'Telegram — @seojobs: SEO & Маркетинг', description: 'Вакансии и заказы по SEO-оптимизации, сайтам и аналитике', config: { channel: 'seojobs' } },
   { id: 'tg-marketer-jobs', kind: 'telegram', title: 'Telegram — @marketer_jobs: Вакансии для маркетологов', description: 'Проекты и вакансии в интернет-маркетинге и лидогенерации', config: { channel: 'marketer_jobs' } },
   { id: 'tg-it-jobs-freelance', kind: 'telegram', title: 'Telegram — @it_jobs_freelance: IT & Freelance вакансии', description: 'Фриланс-заказы и проектная разработка', config: { channel: 'it_jobs_freelance' } },
+  {
+    id: 'tg-rabotadesign',
+    kind: 'telegram',
+    title: 'Telegram — @rabotadesign: Работа для дизайнеров',
+    description: 'Публичный TG-канал с вакансиями и заказами для дизайнеров',
+    config: {
+      channel: 'rabotadesign',
+    },
+  },
+  {
+    id: 'tg-designwork-vacansii',
+    kind: 'telegram',
+    title: 'Telegram — @designwork_vacansii: Design Work',
+    description: 'Публичный TG-канал с вакансиями в веб- и графическом дизайне',
+    config: {
+      channel: 'designwork_vacansii',
+    },
+  },
+  {
+    id: 'tg-vsedizaineri',
+    kind: 'telegram',
+    title: 'Telegram — @vsedizaineri: Всё дизайнеры',
+    description: 'Публичный TG-канал с вакансиями и заказами для дизайнеров',
+    config: {
+      channel: 'vsedizaineri',
+    },
+  },
+  {
+    id: 'tg-vakansii-ai',
+    kind: 'telegram',
+    title: 'Telegram — @vakansii_ai: Вакансии AI',
+    description: 'Публичный TG-канал с вакансиями и заказами в сфере ИИ',
+    config: {
+      channel: 'vakansii_ai',
+    },
+  },
+  {
+    id: 'tg-vakansii-dizaynerov',
+    kind: 'telegram',
+    title: 'Telegram — @vakansii_dizaynerov: Вакансии дизайнеров',
+    description: 'Публичный TG-канал с вакансиями для дизайнеров',
+    config: {
+      channel: 'vakansii_dizaynerov',
+    },
+  },
+  {
+    id: 'tg-sova-freelance',
+    kind: 'telegram',
+    title: 'Telegram — @sova_freelance: Sova Freelance',
+    description: 'Публичный TG-канал с фриланс-заказами',
+    config: {
+      channel: 'sova_freelance',
+    },
+  },
+  {
+    id: 'tg-board-axolotl',
+    kind: 'telegram',
+    title: 'Telegram — @board_axolotl: Board Axolotl',
+    description: 'Публичный TG-канал с доской заказов и вакансий',
+    config: {
+      channel: 'board_axolotl',
+    },
+  },
+  {
+    id: 'tg-frilancekomfort',
+    kind: 'telegram',
+    title: 'Telegram — @frilancekomfort: Фриланс с комфортом',
+    description: 'Публичный TG-канал с фриланс-заказами и вакансиями',
+    config: {
+      channel: 'frilancekomfort',
+    },
+  },
+  {
+    id: 'tg-iremoter',
+    kind: 'telegram',
+    title: 'Telegram — @IRemoter: IRemoter',
+    description: 'Публичный TG-канал с удалёнными вакансиями',
+    config: {
+      channel: 'IRemoter',
+    },
+  },
+  {
+    id: 'tg-remoteit',
+    kind: 'telegram',
+    title: 'Telegram — @Remoteit: Remote IT',
+    description: 'Публичный TG-канал с удалёнными IT-вакансиями и заказами',
+    config: {
+      channel: 'Remoteit',
+    },
+  },
+  {
+    id: 'tg-zrabota',
+    kind: 'telegram',
+    title: 'Telegram — @zrabota: Z Работа',
+    description: 'Публичный TG-канал с вакансиями и заказами',
+    config: {
+      channel: 'zrabota',
+    },
+  },
+  {
+    id: 'tg-worksbcem',
+    kind: 'telegram',
+    title: 'Telegram — @WorksBCEM: WorksBCEM',
+    description: 'Публичный TG-канал с вакансиями и заказами',
+    config: {
+      channel: 'WorksBCEM',
+    },
+  },
+  {
+    id: 'tg-jun-hi-vacancies',
+    kind: 'telegram',
+    title: 'Telegram — @jun_hi_vacancies: Junior High',
+    description: 'Публичный TG-канал с вакансиями для джунов',
+    config: {
+      channel: 'jun_hi_vacancies',
+    },
+  },
 ];
 
 /** An ATS preset with the boards found since: a slug listed twice is read once. */
