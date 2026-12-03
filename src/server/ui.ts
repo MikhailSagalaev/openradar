@@ -1156,6 +1156,23 @@ dialog::backdrop {
   color: var(--muted);
 }
 .intro-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.intent-prompt {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 18px;
+  margin-bottom: 8px;
+}
+.intent-prompt p {
+  margin: 0;
+  max-width: 720px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.intent-prompt .btn { justify-self: start; }
 .intro-action {
   display: inline-flex;
   flex-direction: column;
@@ -3246,6 +3263,25 @@ export function renderLeadsPage(data: LeadsPageData): string {
     : data.auth?.handle
       ? `<button class="btn ghost small filter-follow" type="submit" formmethod="post" formaction="/subscriptions" name="default_language" value="${escapeHtml(filters.defaultLanguage ?? '')}" title="${escapeHtml(t.followHint)}">${escapeHtml(t.follow)}</button>`
       : `<a class="btn ghost small filter-follow" href="${escapeHtml(`/login?returnTo=${encodeURIComponent(hrefWith({}))}`)}" title="${escapeHtml(t.followHint)}">${escapeHtml(t.follow)}</a>`;
+
+  // A guest who just searched or filtered has shown intent but has no account: registering
+  // loses the query and most never come back. This keeps the search as the payoff.
+  const intentPrompt = data.auth || admin || !following
+    ? ''
+    : (() => {
+        const returnTo = hrefWith({});
+        const signIn = data.githubEnabled
+          ? `<a class="btn small" href="${escapeHtml(`/auth/github?returnTo=${encodeURIComponent(returnTo)}`)}">${escapeHtml(t.intentSignIn)}</a>`
+          : '';
+        const follow = data.githubEnabled
+          ? `<a class="intro-action" href="${escapeHtml(`/auth/github?returnTo=${encodeURIComponent(returnTo)}`)}">${escapeHtml(t.intentFollow)}<span>${escapeHtml(t.intentFollowHint)}</span></a>`
+          : '';
+        return `<section class="intent-prompt">
+  <p>${escapeHtml(t.intentText)}</p>
+  <div class="intro-actions">${follow}<a class="intro-action" href="${escapeHtml(`/feed.rss${query ? `?q=${encodeURIComponent(query)}` : ''}`)}" target="_blank" rel="noopener">${escapeHtml(t.intentRss)}<span>${escapeHtml(t.intentRssHint)}</span></a></div>
+  ${signIn}
+</section>`;
+      })();
   // On phones the filters fold under one button unless some are set (see the script below).
   const activeCount = activeFilterCount(filters);
   const filterBar = `<details class="filters" id="feed-filters"${hasActiveFilters(filters) ? ' open' : ''}><summary class="filters-toggle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${escapeHtml(t.filtersTitle)}${activeCount ? `<span class="filters-count">${activeCount}</span>` : ''}<svg class="filters-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="filter-bar">
@@ -3319,6 +3355,7 @@ export function renderLeadsPage(data: LeadsPageData): string {
 
   const body = `
 ${intro}
+${intentPrompt}
 <div class="search-hero">
   <div class="type-tabs">${tabs}</div>
   <p class="feed-meta">${feedMeta}</p>

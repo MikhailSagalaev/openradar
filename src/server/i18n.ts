@@ -123,6 +123,13 @@ export interface Translations {
   heroSend: string;
   heroSendHint: string;
   heroDismiss: string;
+  // Follow prompt for a guest who already searched
+  intentText: string;
+  intentSignIn: string;
+  intentFollow: string;
+  intentFollowHint: string;
+  intentRss: string;
+  intentRssHint: string;
   scoreHint: string;
   sortSelectLabel: string;
   budgetSelectLabel: string;
@@ -330,6 +337,12 @@ export const RU: Translations = {
   heroSend: 'Присылать заказы',
   heroSendHint: 'кто делится, видит ленту первым',
   heroDismiss: 'Скрыть',
+  intentText: 'Вы уже нашли нужное? Подпишитесь на этот поиск: новые публикации придут в Telegram раз в 15 минут, и сразу видно контакты и бюджеты без задержки.',
+  intentSignIn: 'Войти через GitHub',
+  intentFollow: 'Следить за этим поиском',
+  intentFollowHint: 'новые публикации по этим фильтрам — в Telegram',
+  intentRss: 'Подписаться на RSS',
+  intentRssHint: 'если не нужен аккаунт',
   notFoundTitle: 'Страница не найдена',
   notFoundDesc: 'Такой страницы нет: ссылка устарела, или заказ уже скрыт.',
   scoreHint: 'Рейтинг от 0 до 100 — насколько заказ стоит внимания: бюджет или зарплата, навыки, насколько подробно описана задача, прямой контакт и голоса участников. Медиана около 60, от 80 — сильный заказ.',
@@ -534,6 +547,12 @@ export const EN: Translations = {
   heroSend: 'Send leads',
   heroSendHint: 'those who share see the feed first',
   heroDismiss: 'Hide',
+  intentText: 'Found what you need? Follow this search: new posts arrive in Telegram every 15 minutes, with contacts and budgets visible right away.',
+  intentSignIn: 'Sign in with GitHub',
+  intentFollow: 'Follow this search',
+  intentFollowHint: 'new posts with these filters — to Telegram',
+  intentRss: 'Subscribe to RSS',
+  intentRssHint: 'if you do not want an account',
   notFoundTitle: 'Page not found',
   notFoundDesc: 'There is no such page: the link is outdated, or the lead has been hidden.',
   scoreHint: 'Score from 0 to 100: how much a lead is worth your attention. It counts the budget or salary, skills, how well the task is described, a direct contact and participant votes. The median is about 60; 80 and above is a strong lead.',
