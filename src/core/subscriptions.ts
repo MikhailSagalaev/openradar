@@ -124,7 +124,7 @@ export function signWebhook(secret: string, timestamp: string, body: string): st
 }
 
 /** Pay in a digest line, with its period; pay that looks wrong in the feed is not sent either. */
-function digestMoney(lead: Lead): string | undefined {
+export function digestMoney(lead: Lead): string | undefined {
   if (typeof lead.budget !== 'number' || salaryLooksWrong(lead)) return undefined;
   const amount = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(lead.budget);
   const currency = lead.currency === 'RUB' || !lead.currency ? '₽' : lead.currency;

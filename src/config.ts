@@ -122,6 +122,8 @@ const envSchema = z.object({
   RADAR_PROXY_URL: optionalString,
   RADAR_DIGEST_CHAT_ID: optionalString,
   RADAR_DIGEST_INTERVAL_HOURS: z.coerce.number().int().positive().default(6),
+  RADAR_DIGEST_MAX_LEADS: z.coerce.number().int().positive().max(20).default(5),
+  RADAR_DIGEST_MIN_SCORE: z.coerce.number().min(0).max(100).default(75),
   // Lead lifecycle: hot (0..HOT_DAYS) в фиде; warm (archived_at) — скрыт, строка целиком;
   // cold (> RETENTION_DAYS) — после выгрузки месяца в RADAR_ARCHIVE_DIR строка сжимается
   // (compact) или, по явному выбору, удаляется (delete). off — ни того, ни другого.

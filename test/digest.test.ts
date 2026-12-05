@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Lead } from '../src/core/types.ts';
 import { MemoryStore } from '../src/store/memory.ts';
-import { runDigestIfDue } from '../src/pipeline/digest.ts';
+import {
+  digestKeyboard,
+  formatDigestHeader,
+  formatDigestLead,
+  runDigestIfDue,
+  selectDigestLeads,
+  sendDigestNow,
+} from '../src/pipeline/digest.ts';
 import { createLogger } from '../src/core/logger.ts';
 import { testEnv } from './helpers.ts';
 
@@ -9,10 +16,13 @@ const env = testEnv({
   RADAR_DIGEST_CHAT_ID: '-100123',
   TELEGRAM_BOT_TOKEN: 'test-token',
   RADAR_DIGEST_INTERVAL_HOURS: 6,
+  RADAR_PUBLIC_URL: 'https://openradar.fun/',
 });
 const logger = createLogger('error');
+const PUBLIC_URL = 'https://openradar.fun/';
+const okResponse = async (): Promise<Response> => new Response('{"ok":true,"result":{}}', { status: 200 });
 
-function makeLead(id: string, createdAt: string): Lead {
+function makeLead(id: string, createdAt: string, overrides: Partial<Lead> = {}): Lead {
   return {
     id,
     sourceId: 'source-1',
@@ -27,30 +37,102 @@ function makeLead(id: string, createdAt: string): Lead {
     reasons: [],
     createdAt,
     type: 'gig',
+    ...overrides,
   };
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-01T00:00:00Z'));
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-// lastDigestAt is module-global: the cases run in order and share the watermark.
+describe('group digest formatting', () => {
+  it('escapes source text and adds an apply button to the lead page', () => {
+    const lead = makeLead('abc123', '2026-11-01T00:00:00Z', {
+      title: '<b>В Instructor </b> & coeff',
+      text: 'Пишите на dev@example.com или @telegram_user, звоните +7 999 123-45-67. <script>alert(1)</script>',
+      budget: 120000,
+      currency: 'RUB',
+      city: 'Москва',
+      type: 'job',
+      skills: ['React', 'TypeScript'],
+    });
+    const text = formatDigestLead(lead, PUBLIC_URL);
+    expect(text).toContain('💼 Вакансия');
+    expect(text).toMatch(/120\s000 ₽/);
+    expect(text).toContain('React · TypeScript');
+    expect(text).toContain('&lt;b&gt;');
+    expect(text).not.toContain('<script>');
+    expect(text).not.toContain('dev@example.com');
+    expect(text).not.toContain('@telegram_user');
+    expect(text).not.toContain('+7 999 123-45-67');
+    expect(text).toContain('href="https://openradar.fun/leads/abc123"');
+
+    expect(digestKeyboard(lead, PUBLIC_URL)).toEqual({
+      inline_keyboard: [[
+        { text: 'Откликнуться ↗', url: 'https://openradar.fun/leads/abc123' },
+        { text: 'Лента openradar', url: 'https://openradar.fun' },
+      ]],
+    });
+  });
+
+  it('counts both kinds of leads in the header', () => {
+    const leads = [
+      makeLead('j1', '2026-11-01T00:00:00Z', { type: 'job' }),
+      makeLead('j2', '2026-11-01T00:00:00Z', { type: 'job' }),
+      makeLead('g1', '2026-11-01T00:00:00Z'),
+    ];
+    expect(formatDigestHeader(leads, 6, 'https://openradar.fun')).toContain('2 вакансии · 1 задача');
+  });
+});
+
+describe('digest selection', () => {
+  const now = Date.parse('2026-11-01T00:00:00Z');
+  const at = (minutesAgo: number): string => new Date(now - minutesAgo * 60_000).toISOString();
+
+  it('takes only public, active, single-offer leads above the score floor', () => {
+    const leads = [
+      makeLead('good', at(1)),
+      makeLead('low', at(1), { score: 60 }),
+      makeLead('hidden', at(1), { state: 'hidden_junk' }),
+      makeLead('private', at(1), { sourceRef: { platform: 'telegram', channel: 'private', visibility: 'private' } }),
+      makeLead('rejected', at(1), { status: 'rejected' }),
+      makeLead('ad', at(1), { metadata: { qualityFlags: ['channel_ad'] } }),
+      makeLead('old', at(600)),
+    ];
+    expect(selectDigestLeads(leads, 5, 75, now).map((lead) => lead.id)).toEqual(['good', 'old']);
+  });
+
+  it('balances jobs and gigs and fills the rest by score', () => {
+    const leads = [
+      makeLead('g1', at(1), { score: 96 }),
+      makeLead('g2', at(2), { score: 95 }),
+      makeLead('g3', at(3), { score: 94 }),
+      makeLead('j1', at(4), { type: 'job', score: 93 }),
+      makeLead('j2', at(5), { type: 'job', score: 92 }),
+      makeLead('j3', at(6), { type: 'job', score: 91 }),
+    ];
+    const picked = selectDigestLeads(leads, 6, 75, now).map((lead) => lead.id);
+    expect(picked).toHaveLength(6);
+    expect(picked).toContain('j1');
+    expect(picked).toContain('g3');
+  });
+
+  it('prefers a fresher lead when raw scores are equal', () => {
+    const leads = [makeLead('old', at(120)), makeLead('fresh', at(5))];
+    expect(selectDigestLeads(leads, 1, 75, now).map((lead) => lead.id)).toEqual(['fresh']);
+  });
+});
+
 describe('digest watermark', () => {
   const store = new MemoryStore();
 
   it('first tick only sets the baseline', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-01T00:00:00Z'));
-    const summary = await runDigestIfDue({
-      store,
-      env,
-      logger,
-      fetchImpl: async () => new Response('', { status: 200 }),
-    });
+    const summary = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse });
     expect(summary).toEqual({ sent: false, leads: 0, skipped: 'not_due' });
   });
 
@@ -68,40 +150,59 @@ describe('digest watermark', () => {
     expect(summary.leads).toBe(1);
   });
 
-  it('the retry after a failure still includes the same window', async () => {
+  it('the retry after a failure sends a header and one card with a button', async () => {
     vi.setSystemTime(new Date('2026-11-01T07:00:00Z'));
-    let sentBody = '';
+    const bodies: Array<Record<string, unknown>> = [];
     const summary = await runDigestIfDue({
       store,
       env,
       logger,
       fetchImpl: async (_url, init) => {
-        sentBody = String((init as RequestInit).body ?? '');
-        return new Response('{}', { status: 200 });
+        bodies.push(JSON.parse(String((init as RequestInit).body ?? '{}')) as Record<string, unknown>);
+        return okResponse();
       },
     });
     expect(summary.sent).toBe(true);
     expect(summary.leads).toBe(1);
-    expect(sentBody).toContain('digest-lead-1');
+    expect(summary.messages).toBe(2);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]?.text).toContain('лучшие за 6 ч');
+    expect(String(bodies[1]?.text)).toContain('digest-lead-1');
+    expect(bodies[1]?.reply_markup).toEqual({
+      inline_keyboard: [[
+        { text: 'Откликнуться ↗', url: 'https://openradar.fun/leads/digest-lead-1' },
+        { text: 'Лента openradar', url: 'https://openradar.fun' },
+      ]],
+    });
   });
 
   it('an empty window advances the watermark too', async () => {
     vi.setSystemTime(new Date('2026-11-01T14:00:00Z'));
-    const summary = await runDigestIfDue({
-      store,
-      env,
-      logger,
-      fetchImpl: async () => new Response('', { status: 200 }),
-    });
+    const summary = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse });
     expect(summary.skipped).toBe('nothing_new');
     // Still inside the next interval: not due, so the empty window was consumed.
-    const again = await runDigestIfDue({
-      store,
-      env,
-      logger,
-      fetchImpl: async () => new Response('', { status: 200 }),
-    });
+    const again = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse });
     expect(again.skipped).toBe('not_due');
     await store.close();
+  });
+});
+
+describe('manual digest', () => {
+  it('previews messages without calling Telegram', async () => {
+    const store = new MemoryStore();
+    await store.insertLead(makeLead('manual-1', '2026-11-01T00:00:00Z', { score: 90 }));
+    const fetchImpl = vi.fn(async () => okResponse());
+    const summary = await sendDigestNow({ store, env, logger, fetchImpl }, 6, { dryRun: true });
+    expect(summary).toEqual({ sent: true, leads: 1, messages: 2 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await store.close();
+  });
+
+  it('does nothing when no chat is configured', async () => {
+    const summary = await sendDigestNow(
+      { store: new MemoryStore(), env: testEnv({ TELEGRAM_BOT_TOKEN: 'token' }), logger, fetchImpl: okResponse },
+      6,
+    );
+    expect(summary.skipped).toBe('not_configured');
   });
 });

@@ -127,6 +127,10 @@ export interface Env {
   RADAR_PROXY_URL?: string;
   RADAR_DIGEST_CHAT_ID?: string;
   RADAR_DIGEST_INTERVAL_HOURS: number;
+  /** Cards per digest; each card carries its own Telegram apply button. */
+  RADAR_DIGEST_MAX_LEADS: number;
+  /** Raw score floor for a lead to be broadcast to the group. */
+  RADAR_DIGEST_MIN_SCORE: number;
   RADAR_RETENTION_DAYS: number;
   /** Leads older than this hide from the feed/API (warm: archived_at, full row kept). */
   RADAR_LEADS_HOT_DAYS: number;

@@ -767,6 +767,30 @@ function buildProgram(): Command {
     });
 
   program
+    .command('digest')
+    .description('Send the best-jobs Telegram digest now, or preview it with --dry-run')
+    .option('--hours <n>', 'Window in hours (default: RADAR_DIGEST_INTERVAL_HOURS)')
+    .option('--dry-run', 'Print the messages instead of sending them')
+    .option('--chat <id>', 'Override RADAR_DIGEST_CHAT_ID')
+    .action(async (options: { hours?: string; dryRun?: boolean; chat?: string }) => {
+      const { buildDigestMessages, sendDigestNow } = await import('../pipeline/digest.ts');
+      await withRuntime(async (runtime) => {
+        const hours = Math.max(1, Number(options.hours) || runtime.env.RADAR_DIGEST_INTERVAL_HOURS);
+        if (options.dryRun) {
+          const { leads, messages } = await buildDigestMessages(runtime.store, runtime.env, hours);
+          console.log(JSON.stringify({ leads: leads.map((lead) => lead.id), messages }, null, 2));
+          return;
+        }
+        const summary = await sendDigestNow(
+          { store: runtime.store, env: runtime.env, logger: runtime.logger, fetchImpl: fetch },
+          hours,
+          { chatId: options.chat },
+        );
+        console.log(JSON.stringify(summary));
+      });
+    });
+
+  program
     .command('serve')
     .description('Start the HTTP API and dashboard')
     .option('--port <port>', 'HTTP port')
