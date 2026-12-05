@@ -21,10 +21,13 @@ function cell(value: unknown): string {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** A sample in equal shares by platform and type; a hash of the id orders it, so it repeats. */
-export function goldSample(leads: Lead[], size: number): Lead[] {
+/**
+ * A sample in equal shares by platform and type; a hash of the salt and id orders it, so it repeats.
+ * Rules are tuned on the default sample: a fresh holdout must always pass a non-empty salt.
+ */
+export function goldSample(leads: Lead[], size: number, salt = ''): Lead[] {
   const groups = new Map<string, Lead[]>();
-  const rank = (id: string): string => createHash('sha256').update(id).digest('hex');
+  const rank = (id: string): string => createHash('sha256').update(`${salt}\u0000${id}`).digest('hex');
   for (const lead of [...leads].sort((a, b) => rank(a.id).localeCompare(rank(b.id)))) {
     const record = deriveRecord(lead, { useModel: false });
     const key = `${record.platform}|${record.type}|${record.scope}`;
@@ -92,6 +95,8 @@ export interface GoldScore {
   notPosts: number;
   rules: { role: Share; pay: Share };
   model: { role: Share; pay: Share };
+  /** Accuracy by the human-labelled role slug; the number to publish next to role tables. */
+  byRole: Record<string, { rules: Share; model: Share }>;
 }
 
 interface Share {
@@ -103,7 +108,12 @@ const closePay = (value: string, gold: string): boolean => Math.abs(Number(value
 
 /** How often each side matches the labels; a row counts once it has a label for that field. */
 export function scoreGold(rows: Array<Record<string, string>>): GoldScore {
-  const score: GoldScore = { n: 0, notPosts: 0, rules: { role: { n: 0, right: 0 }, pay: { n: 0, right: 0 } }, model: { role: { n: 0, right: 0 }, pay: { n: 0, right: 0 } } };
+  const score: GoldScore = {
+    n: 0, notPosts: 0,
+    rules: { role: { n: 0, right: 0 }, pay: { n: 0, right: 0 } },
+    model: { role: { n: 0, right: 0 }, pay: { n: 0, right: 0 } },
+    byRole: {},
+  };
   for (const row of rows) {
     if (!row.gold_is_post && !row.gold_role && !row.gold_pay) continue;
     score.n++;
@@ -112,12 +122,18 @@ export function scoreGold(rows: Array<Record<string, string>>): GoldScore {
       continue;
     }
     if (row.gold_role) {
-      score.rules.role.n++;
-      if (row.rules_role === row.gold_role) score.rules.role.right++;
+      const bucket = score.byRole[row.gold_role] ?? { rules: { n: 0, right: 0 }, model: { n: 0, right: 0 } };
+      score.byRole[row.gold_role] = bucket;
+      for (const target of [score.rules.role, bucket.rules]) {
+        target.n++;
+        if (row.rules_role === row.gold_role) target.right++;
+      }
       // The model is judged on the posts it answered; the rules' «other» is a miss.
       if (row.model_role && row.model_role !== OTHER_ROLE.slug) {
-        score.model.role.n++;
-        if (row.model_role === row.gold_role) score.model.role.right++;
+        for (const target of [score.model.role, bucket.model]) {
+          target.n++;
+          if (row.model_role === row.gold_role) target.right++;
+        }
       }
     }
     if (row.gold_pay) {
@@ -130,4 +146,28 @@ export function scoreGold(rows: Array<Record<string, string>>): GoldScore {
     }
   }
   return score;
+}
+
+/** Human-readable scorecard, including the per-role accuracy published next to role tables. */
+export function goldScoreText(score: GoldScore, agreement: number): string {
+  const pct = (s: Share): string => (s.n ? `${Math.round((s.right / s.n) * 100)}% (n = ${s.n})` : 'нет данных');
+  const lines = [
+    `Размечено: ${score.n}, не вакансии и не заказы: ${score.notPosts}`,
+    `Правила: направление ${pct(score.rules.role)}, оплата ${pct(score.rules.pay)}`,
+    `Модель: направление ${pct(score.model.role)}, оплата ${pct(score.model.pay)}`,
+    '',
+    'Точность по направлениям (только rules):',
+  ];
+  const roles = Object.entries(score.byRole)
+    .filter(([, v]) => v.rules.n > 0)
+    .sort((a, b) => b[1].rules.n - a[1].rules.n || a[0].localeCompare(b[0]));
+  if (!roles.length) lines.push('  нет размеченных направлений');
+  for (const [slug, v] of roles) {
+    lines.push(`  ${slug}: ${pct(v.rules)}${v.model.n ? ` | модель ${pct(v.model)}` : ''}`);
+  }
+  const good = (s: Share): boolean => s.n >= 30 && s.right / s.n >= agreement;
+  lines.push(good(score.model.role) && good(score.model.pay)
+    ? `Модель прошла порог ${Math.round(agreement * 100)}%: можно включить RADAR_EXTRACT_APPLY=true.`
+    : `Модель не прошла порог ${Math.round(agreement * 100)}% на 30+ постах: RADAR_EXTRACT_APPLY не включать.`);
+  return lines.join('\n');
 }

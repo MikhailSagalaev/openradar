@@ -984,9 +984,11 @@ export function renderAcademicCitations(report: Report, baseUrl: string, lang: S
   const url = `${baseUrl}${reportUrl(report)}`;
   const year = report.period.to.slice(0, 4);
   const accessDate = report.generatedAt.slice(0, 10);
+  // APA/BibTeX are language-specific; GOST is a Russian standard and keeps the Russian period.
+  const periodLabel = en ? periodEn(report).label : report.period.label;
   const gost = `Рынок труда в IT и фрилансе: эмпирическое исследование и открытый датасет (${report.period.label}) [Электронный ресурс] // openradar: открытая исследовательская сеть рынка труда. — ${year}. — URL: ${url} (дата обращения: ${accessDate}). — Лицензия: CC BY 4.0.`;
-  const apa = `openradar Research. (${year}). Russian IT & Freelance Labour Market Empirical Dataset and Econometric Report (${report.period.label}) [Data set]. openradar. ${url}`;
-  const bibtex = `@dataset{openradar_${year}_${(report.period.slug ?? "live").replace(/[^a-z0-9]/gi, "_")}, author = {{openradar Research}}, title = {{Russian IT and Freelance Labour Market Empirical Dataset (${report.period.label})}}, year = {${year}}, publisher = {openradar}, version = {v${report.version}.0}, url = {${url}}, note = {Open data CC BY 4.0; CSV: ${baseUrl}/research/dataset.csv}}`;
+  const apa = `openradar Research. (${year}). Russian IT & Freelance Labour Market Empirical Dataset and Econometric Report (${periodLabel}) [Data set]. openradar. ${url}`;
+  const bibtex = `@dataset{openradar_${year}_${(report.period.slug ?? "live").replace(/[^a-z0-9]/gi, "_")}, author = {{openradar Research}}, title = {{Russian IT and Freelance Labour Market Empirical Dataset (${periodLabel})}}, year = {${year}}, publisher = {openradar}, version = {v${report.version}.0}, url = {${url}}, note = {Open data CC BY 4.0; CSV: ${baseUrl}/research/dataset.csv}}`;
 
   return `<div style="margin-top:16px">
   <h3>${en ? "Academic citation formats (GOST / APA 7th / BibTeX)" : "Библиографические ссылки для научных работ и ВКР (ГОСТ / APA / BibTeX)"}</h3>
@@ -1110,7 +1112,7 @@ export function renderScientificSection(scientific: ScientificAnalysis | undefin
       effectLabel: "Explained variance ε²",
     },
     H3: {
-      title: "Monotonic wage returns to seniority grade (Intern → Lead)",
+      title: "Pay differences across seniority grades (Intern → Lead; monotonicity not tested)",
       method: "Kruskal–Wallis H test across grades",
       effectLabel: "Explained variance ε²",
     },
@@ -1337,6 +1339,10 @@ export function renderReportPage(options: {
     jobs.roles.some((r) => r.slug === slug) ? `/research/roles/${slug}` : undefined;
   const intlMedian = jobs.intl.median;
   const usd = report.fx?.USD;
+  const ruPosts = totals.jobs + totals.gigs;
+  const intlPosts = (totals.intlJobs ?? 0) + (totals.intlGigs ?? 0);
+  const roleCovered = jobs.roles.reduce((sum, r) => sum + r.pay.n, 0);
+  const boundFormRu: Record<string, string> = { range: 'вилка', from: 'только «от»', to: 'только «до»', single: 'одна сумма' };
   const oldMethod = report.version === 2 && REPORT_VERSION > 2
     ? `<p class="notice">Отчёт зафиксирован по версии методики 2: p-значения в блоке проверки гипотез там приблизительные, без поправки на множественные сравнения и без порога размера эффекта. Остальные цифры считаются так же. <a href="/research/methodology#versions">Что изменилось</a>.</p>`
     : report.version < REPORT_VERSION
@@ -1351,6 +1357,7 @@ export function renderReportPage(options: {
     ? `Живой отчёт по ${num(totals.posts)} публикациям за ${escapeHtml(report.period.label)}. Пересчитывается каждые 15 минут.`
     : `Отчёт за ${escapeHtml(report.period.label.toLowerCase())}: ${num(totals.posts)} публикаций. Цифры зафиксированы и не меняются.`}
   Источники: биржи фриланса, hh.ru, Хабр Карьера, «Работа России», Telegram-каналы и участники openradar.</p>
+  <p class="small muted">В основных цифрах — ${num(ruPosts)} русскоязычных публикаций (${num(totals.jobs)} вакансий и ${num(totals.gigs)} заказов). Ещё ${num(intlPosts)} иноязычных публикаций собраны отдельно: они не входят в рублёвые медианы, долю удалёнки и рейтинг работодателей. <a href="/research/methodology">Методика</a>.</p>
 </div><div class="actions"><a class="btn ghost" href="/research/index">Индекс</a><a class="btn ghost" href="/research/methodology">Методика</a><a class="btn ghost" href="/research/dataset.csv">Данные CSV</a></div></div>
 ${oldMethod}
 
@@ -1374,7 +1381,7 @@ ${report.findings.length ? `<section class="rs-section" id="findings">
 
 <section class="rs-section" id="roles-grades">
   <h2>Зарплаты по направлениям</h2>
-  <p class="muted small">Вакансии в рублях с указанной зарплатой, в месяц. Направление определяется по названию вакансии.</p>
+  <p class="muted small">Вакансии в рублях с указанной зарплатой, в месяц. Направление определяется по названию вакансии. Таблица покрывает ${num(roleCovered)} из ${num(jobs.pay.n)} вакансий с оплатой: остальные отнесены к «Другому» направлению и в таблице не показаны.</p>
   ${rangeChart(sliceRows(jobs.byRole.filter((s) => s.key !== 'other'), roleHref))}
 </section>
 
@@ -1395,7 +1402,7 @@ ${renderGradeMatrixSection(jobs.gradeMatrix, roleHref, 'ru')}
 <section class="rs-section">
   <h2>География и удалёнка</h2>
   ${rangeChart(sliceRows(jobs.byRegion))}
-  <p class="small">Удалённую работу допускают <b>${formatShare(jobs.remote.share)}</b> вакансий.${jobs.remote.remote.median && jobs.remote.office.median ? ` Медиана: ${formatRub(jobs.remote.remote.median)} с удалёнкой и ${formatRub(jobs.remote.office.median)} без неё.` : ''}${jobs.remote.adjusted ? ` Вакансии с удалёнкой в среднем старше по уровню, поэтому важнее другое сравнение: при той же роли и уровне разница ${signedPct(jobs.remote.adjusted.pct)} (сравнение по ${num(jobs.remote.adjusted.n)} вакансиям).` : ''}</p>
+  <p class="small">Удалённую работу допускают <b>${formatShare(jobs.remote.share)}</b> вакансий.${jobs.remote.remote.median && jobs.remote.office.median ? ` Медиана: ${formatRub(jobs.remote.remote.median)} с удалёнкой и ${formatRub(jobs.remote.office.median)} без неё.` : ''}${jobs.remote.adjusted ? ` Вакансии с удалёнкой в среднем старше по уровню, поэтому важнее другое сравнение: при той же роли и уровне разница ${signedPct(jobs.remote.adjusted.pct)} (эффективная сопоставленная выборка: ${num(jobs.remote.adjusted.n)}, сумма меньших сторон по ячейкам «роль × грейд»).` : ''}</p>
 </section>
 
 ${renderRegionalComparisonSection(jobs.regionalComparison, jobs.regionalMatrix, jobs.byCity, roleHref, 'ru')}
@@ -1418,7 +1425,7 @@ ${renderRegionalComparisonSection(jobs.regionalComparison, jobs.regionalMatrix, 
     { label: 'Упоминают ИИ', n: jobs.ai.with.n, pay: jobs.ai.with },
     { label: 'Не упоминают', n: jobs.ai.without.n, pay: jobs.ai.without },
   ])}
-  ${jobs.ai.adjusted ? `<p class="small">При той же роли и уровне разница ${signedPct(jobs.ai.adjusted.pct)} (сравнение по ${num(jobs.ai.adjusted.n)} вакансиям).</p>` : ''}
+  ${jobs.ai.adjusted ? `<p class="small">При той же роли и уровне разница ${signedPct(jobs.ai.adjusted.pct)} (эффективная сопоставленная выборка: ${num(jobs.ai.adjusted.n)}, сумма меньших сторон по ячейкам «роль × грейд»).</p>` : ''}
 </section>
 
 ${renderBumpChartSection(report.bumpChart, baseUrl)}
@@ -1455,9 +1462,13 @@ ${renderScientificSection(jobs.scientific, 'ru')}
 <section class="rs-section">
   <h2>Откуда данные</h2>
   ${countBars(totals.platforms.slice(0, 12).map((p) => ({ label: p.key, n: p.n })))}
-  ${totals.payOrigins && Object.keys(totals.payOrigins).length ? `<p class="small">Откуда взята оплата: ${Object.entries(totals.payOrigins).map(([origin, n]) => `${escapeHtml(ORIGIN_LABELS.ru[origin] ?? origin)} — ${num(n)}`).join(', ')}.${totals.excluded ? ` Модель отсеяла ${num(totals.excluded)} рекламных и нерелевантных публикаций.` : ''}</p>` : ''}
+  ${totals.payOrigins && Object.keys(totals.payOrigins).length ? `<p class="small">Откуда взята оплата: ${Object.entries(totals.payOrigins).map(([origin, n]) => `${escapeHtml(ORIGIN_LABELS.ru[origin] ?? origin)} — ${num(n)}`).join(', ')}. Счётчик охватывает все рынки — русскоязычный и международный — поэтому он больше числа вакансий с оплатой в рублёвом блоке (${num(totals.jobsWithPay)}).${totals.excluded ? ` Модель отсеяла ${num(totals.excluded)} рекламных и нерелевантных публикаций.` : ''}</p>` : ''}
   ${jobs.byPlatform?.length ? `<h3>Медиана зависит от площадки</h3><p class="small">На площадках разные вакансии, поэтому общая медиана меняется вместе с составом источников.</p>${rangeChart(sliceRows(jobs.byPlatform))}` : ''}
   ${jobs.bounds ? `<p class="small">Как указана сумма: вилка — ${num(jobs.bounds.range)}, только «от» — ${num(jobs.bounds.from)}, только «до» — ${num(jobs.bounds.to)}, одна сумма — ${num(jobs.bounds.single)}.${jobs.bounds.rangeMedian ? ` Медиана только по вилкам — ${formatRub(jobs.bounds.rangeMedian)}.` : ''}${totals.foreignPayJobs ? ` Ещё ${num(totals.foreignPayJobs)} русскоязычных вакансий платят в долларах или евро и в рублёвую медиану не входят.` : ''}</p>` : ''}
+  ${jobs.payBoundSensitivity ? `<p class="small"><b>Чувствительность к способу указания суммы:</b> текущая медиана ${formatRub(jobs.payBoundSensitivity.stated)}; если все полные вилки читать по нижней границе — ${formatRub(jobs.payBoundSensitivity.lower)}, по верхней — ${formatRub(jobs.payBoundSensitivity.upper)} (разброс ${jobs.payBoundSensitivity.spreadPct}%). По формам: ${jobs.payBoundSensitivity.byForm.map((f) => `${boundFormRu[f.form]} — ${f.median !== undefined ? formatRub(f.median) : '—'} (n = ${num(f.n)})`).join('; ')}. Односторонняя сумма не может быть истолкована шире опубликованного числа, поэтому в обоих сценариях она остаётся как есть.</p>` : ''}
+  ${report.validation ? `<p class="small"><b>Проверка на независимой разметке:</b> ${num(report.validation.n)} постов, направление ${report.validation.accuracy.rulesRole.pct}%, оплата ${report.validation.accuracy.rulesPay.pct}% (источник: ${escapeHtml(report.validation.source)}; порог ${Math.round(report.validation.threshold * 100)}% — ${report.validation.passed ? 'пройден' : 'не пройден'}). Точность по направлениям и матрица ошибок — в <code>report.json</code>.</p>` : ''}
+  ${jobs.classificationSensitivity ? `<p class="small"><b>Чувствительность к ошибкам классификации:</b> при наблюдаемой частоте ошибки направления ${Math.round(jobs.classificationSensitivity.errorRate * 100)}% медиана за ${jobs.classificationSensitivity.draws} посеянных прогонов лежит в диапазоне ${formatRub(jobs.classificationSensitivity.median.low)} — ${formatRub(jobs.classificationSensitivity.median.high)} против ${formatRub(jobs.classificationSensitivity.median.stated)} в публикации.</p>` : ''}
+  ${jobs.coverage?.length ? `<p class="small"><b>Покрытие по направлениям:</b> ${jobs.coverage.filter((r) => r.status === 'reliable').length} направлений с не менее чем ${RELIABLE} вакансиями с оплатой, ${jobs.coverage.filter((r) => r.status === 'low').length} — с малой выборкой. Полная таблица — в <code>report.json</code>.</p>` : ''}
 </section>
 
 <section class="rs-section prose" style="margin-top:36px">
@@ -1652,28 +1663,37 @@ export function renderCrossMarketSection(
     senior: "Senior",
     lead: "Lead / Staff",
   };
+  // Keys must match CrossMarketMetricRow.key produced by computeCrossMarketComparison.
+  // When a key is missing here, the English page silently falls back to Russian text.
   const metricLabelEn: Record<string, { label: string; interpretation: string }> = {
-    gini: {
-      label: "Gini wage inequality index (G)",
-      interpretation: "Cross-border dispersion across US, EU, and CEE vs unified national IT market in Russia",
+    median_usd: {
+      label: "Annual IT median (nominal / PPP, $/year)",
+      interpretation: "Nominal gap and real purchasing-power-parity (PPP) comparison between the Russian and global IT markets",
     },
-    theil: {
-      label: "Theil entropy index T = GE(1)",
-      interpretation: "Upper-tail concentration driven by US Staff/Principal and global remote packages",
+    gini_theil: {
+      label: "Gini inequality index (G) / Theil entropy index (T)",
+      interpretation: "Within-market pay dispersion in Russia versus the global IT market",
     },
-    decile_ratio: {
-      label: "Decile dispersion ratio (P90 / P10)",
-      interpretation: "Pay ratio between the top 10% and bottom 10% of IT vacancies",
+    decile_qcd: {
+      label: "Decile ratio (P90/P10) / quartile dispersion (QCD)",
+      interpretation: "Spread between the top 10% and the bottom 10% of pay offers",
     },
-    anova_grade: {
-      label: "Variance explained by Seniority Grade (ANOVA η²)",
-      interpretation: "In Russia seniority grade explains ~52% of variance; globally geography competes with seniority",
+    anova_eta: {
+      label: "ANOVA variance decomposition η² (grade / geography)",
+      interpretation: "Seniority dominates geography in both markets, while currency and country rents are higher globally",
     },
     hhi: {
-      label: "Employer concentration index (HHI)",
-      interpretation: "Both markets are highly competitive (HHI < 150), with global demand distributed across more employers",
+      label: "Herfindahl–Hirschman employer concentration (HHI / CR5)",
+      interpretation: "The global vacancy pool is spread across more employers than the Russian market",
     },
   };
+  // Values and one interpretation are generated with Russian words in report.ts.
+  const englishMetricText = (s: string): string => s
+    .replace(/ППС/g, 'PPP')
+    .replace(/Грейд:/g, 'Grade:')
+    .replace(/Гео:/g, 'Geo:')
+    .replace(/Номинальный разрыв/g, 'Nominal gap')
+    .replace(/реальный паритет покупательной способности \(PPP\)/g, 'real purchasing power parity (PPP)');
 
   return `<section class="rs-section" id="cross-market-comparison">
   <h2>${en ? "Cross-market econometric comparison: Russian IT vs Global IT (nominal & PPP)" : "Межстрановое эконометрическое сравнение: IT-рынок РФ против глобального рынка (номинал и ППС)"}</h2>
@@ -1765,9 +1785,9 @@ export function renderCrossMarketSection(
             const tr = en ? metricLabelEn[m.key] : undefined;
             return `<tr>
               <td><b>${escapeHtml(tr?.label ?? m.label)}</b></td>
-              <td><b>${escapeHtml(m.ruValue)}</b></td>
+              <td><b>${escapeHtml(en ? englishMetricText(m.ruValue) : m.ruValue)}</b></td>
               <td><b>${escapeHtml(m.intlValue)}</b></td>
-              <td class="small muted">${escapeHtml(tr?.interpretation ?? m.interpretation)}</td>
+              <td class="small muted">${escapeHtml(en ? (tr?.interpretation ?? englishMetricText(m.interpretation)) : m.interpretation)}</td>
             </tr>`;
           })
           .join("")}
@@ -1791,6 +1811,12 @@ export function renderIntlResearchSection(
   const fmtUsdYr = (v: number): string => `$${num(v)}${en ? "/yr" : " / год"}`;
   const fmtUsdShort = (v: number): string => `$${num(v)}`;
   const signPct = (v: number): string => `${v > 0 ? "+" : v < 0 ? (en ? "-" : "−") : ""}${Math.abs(v)}%`;
+  const intlBracketLabelEn: Record<string, string> = {
+    micro: 'Under $50 (micro-tasks and revisions)',
+    small: '$50 – $250 (small orders)',
+    medium: '$250 – $1,000 (mid-sized projects)',
+    large: '$1,000+ (large projects and MVPs)',
+  };
 
   const gmRows = (ir?.gradeMatrix ?? []).filter(
     (r) => r.median !== undefined && (r.junior !== undefined || r.middle !== undefined || r.senior !== undefined || r.lead !== undefined),
@@ -2239,7 +2265,7 @@ export function renderIntlResearchSection(
           ${gigs.intlBrackets
             .map(
               (b) => `<tr>
-                <td><b>${escapeHtml(b.label)}</b></td>
+                <td><b>${escapeHtml(en ? (intlBracketLabelEn[b.key] ?? b.label) : b.label)}</b></td>
                 <td>${num(b.n)}</td>
                 <td>${en ? `${b.nShare}%` : formatShare(b.nShare)}</td>
                 <td><b>${en ? `${b.capitalShare}%` : formatShare(b.capitalShare)}</b></td>
@@ -2344,7 +2370,7 @@ export function renderMethodologyPage(options: { baseUrl: string; version: strin
   <h2>1. Что измеряется</h2>
   <p>Исследования openradar измеряют <b>сторону спроса (офферы работодателей и заказчиков)</b>: какую оплату предлагают в открытых вакансиях и проектных заказах. Это не опрос работников и не данные ФНС о фонде оплаты труда. Преимущество данных по открытым предложениям — минимальный временной лаг: сдвиги зарплатных вилок, спроса на грейды и стоимости фриланс-задач фиксируются в режиме реального времени.</p>
 
-  <h2>2. Сводная таблица порогов и параметров (Версия 2)</h2>
+  <h2>2. Сводная таблица порогов и параметров (Версия 3)</h2>
   <div style="overflow-x:auto">
     <table class="table">
       <thead>
@@ -2361,7 +2387,7 @@ export function renderMethodologyPage(options: { baseUrl: string; version: strin
         <tr><td><code>MIN_ADJUSTED</code></td><td><b>30</b> (от <b>3</b> в ячейке)</td><td>Минимум сопоставленных вакансий в парах «роль × грейд» для расчёта стратифицированной поправки</td></tr>
         <tr><td><code>BASKET_MIN / WEEK_CELL_MIN</code></td><td><b>30 / 10</b> вакансий</td><td>Порог включения направления в фиксированную корзину недельного индекса зарплат Ласпейреса</td></tr>
         <tr><td>Границы зарплат (месяц)</td><td><b>12 000 – 3 000 000 ₽</b></td><td>Допустимый коридор месячного дохода (для сумм из свободного текста потолок — <b>1 000 000 ₽</b>)</td></tr>
-        <tr><td>Границы заказа (проект)</td><td><b>300 – 5 000 000 ₽</b></td><td>Допустимый коридор бюджета за проект (для сумм из текста на биржах потолок — <b>150 000 ₽</b>)</td></tr>
+        <tr><td>Границы заказа (проект)</td><td><b>300 – 20 000 000 ₽</b></td><td>Допустимый коридор бюджета за проект (для сумм из текста на биржах потолок — <b>150 000 ₽</b>)</td></tr>
         <tr><td>Фильтр свежести панели</td><td><b>Δid ≤ 230 000</b> (hh.ru)<br><b>Δid ≤ 100</b> (Хабр)</td><td>Отсечение старых вакансий, повторно поднятых в поиске (около 7 суток сквозной нумерации)</td></tr>
         <tr><td>Порог доверия LLM</td><td><b>confidence ≥ 0,70</b><br><b>согласие ≥ 85%</b></td><td>Модель дополняет только пропуски правил при уверенности от 70% и совпадении с эталоном от 85%</td></tr>
       </tbody>
@@ -2431,6 +2457,12 @@ export function renderMethodologyPage(options: { baseUrl: string; version: strin
     <li><b>Смещение раскрытия зарплаты (Disclosure Bias):</b> зарплату указывают не случайно — в младших и массовых ролях вилку публикуют значительно чаще, чем для уровня Senior и Staff. Поэтому в матрице зарплат для каждого направления явно приводится процент раскрытия оплаты.</li>
     <li><b>До и после вычета налогов (Gross vs Net):</b> поскольку в Telegram и части досок работодатели не указывают налоговый статус суммы, начисления до и после вычета НДФЛ не разделяются.</li>
     <li><b>Оценка бюджета до торгов:</b> бюджет заказа на фриланс-бирже — стартовая оценка заказчика до откликов исполнителей.</li>
+    <li><b>Одна граница считается суммой:</b> у примерно трети вакансий с оплатой указано только «от» или только «до»; такое значение принимается за заявленную оплату без поправки на вилку. Величина смещения публикуется отдельно: отчёт показывает медиану при чтении полных вилок по нижней и верхней границе и разброс между ними в поле <code>payBoundSensitivity</code> и на странице «Откуда данные».</li>
+    <li><b>H3 проверяет различия, а не монотонность:</b> H-критерий Краскела — Уоллиса отвечает на вопрос «различаются ли грейды», но не подтверждает порядок Intern → Lead. Критерий Джонкхира — Терпстры не реализован.</li>
+    <li><b>Проверка модели:</b> порог 85% согласия с эталоном пройден не был (направление 70% на 27 постах, ответов по оплате нет), поэтому модель только заполняет пропуски правил и используется редко. Сейчас порог — параметр допуска, а не отчёт о пройденной проверке.</li>
+    <li><b>Независимый holdout:</b> свежая ручная разметка публикуется артефактом <code>report.validation</code> с точностью по направлениям и матрицей ошибок; по её частоте ошибок строится диапазон чувствительности медианы и скорректированного разрыва. Если разметки нет, блок не показывается.</li>
+    <li><b>Интервалы и версии:</b> скорректированные разрывы и паритет ППС получают 95% интервалы, а версионированный коэффициент ППС, покрытие по ролям, единицы оплаты и состав площадок публикуются в <code>report.json</code>. Работодатели объединяются по нормализованному ключу до расчёта HHI и CR5.</li>
+    <li><b>Охват CSV:</b> публичная выгрузка удерживает самый новый календарный день — дата отсечки (исключительная) и число строк передаются в заголовках ответа и в поле <code>dataset</code> отчёта JSON. Поэтому число строк меньше, чем <code>totals.posts</code>: это не потеря данных, а заявленное правило.</li>
   </ul>
 
   <h2 id="versions">11. История версий методики</h2>
@@ -2474,7 +2506,7 @@ export function renderMethodologyPage(options: { baseUrl: string; version: strin
   <p>При использовании данных, таблиц, индекса или эконометрических моделей в научных публикациях (РИНЦ, ВАК, Scopus), аналитических докладах и выпускных квалификационных работах (ВКР) рекомендуем приводить библиографическую ссылку по ГОСТ Р 7.0.5–2008 или APA 7th:</p>
   <ul>
     <li><b>По ГОСТ Р 7.0.5–2008:</b> <code>Методика эмпирических исследований и панельного индекса рынка труда в IT и фрилансе [Электронный ресурс] // openradar: открытая исследовательская сеть рынка труда. — 2026. — URL: ${escapeHtml(baseUrl)}/research/methodology (Лицензия CC BY 4.0).</code></li>
-    <li><b>В формате APA (7th ed.):</b> <code>openradar Research. (2026). Methodology of the Russian IT &amp; Freelance Labour Market Study and Panel Index (Version 2). openradar. ${escapeHtml(baseUrl)}/research/methodology</code></li>
+    <li><b>В формате APA (7th ed.):</b> <code>openradar Research. (2026). Methodology of the Russian IT &amp; Freelance Labour Market Study and Panel Index (Version 3). openradar. ${escapeHtml(baseUrl)}/research/methodology</code></li>
     <li><b>Машиночитаемые потоки для исследователей и AI-агентов:</b> <a href="/research/report.json">/research/report.json</a> (полный JSON-отчёт с матрицами и регрессией Минсера), <a href="/research/dataset.csv">/research/dataset.csv</a> (обезличенные микроданные), <a href="/research/index.json">/research/index.json</a> (временные ряды индекса), <a href="/openapi.json">/openapi.json</a> (OpenAPI 3.1) и <a href="/llms.txt">/llms.txt</a>.</li>
   </ul>
 </section>`;

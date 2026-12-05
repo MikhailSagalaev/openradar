@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Lead } from '../src/core/types.ts';
 import { classifyRole, deriveRecord } from '../src/research/derive.ts';
 import { ensureFxRates, parseCbrRates } from '../src/research/fx.ts';
-import { GOLD_COLUMNS, goldCsv, goldSample, parseCsv, scoreGold } from '../src/research/gold.ts';
+import { GOLD_COLUMNS, goldCsv, goldSample, goldScoreText, parseCsv, scoreGold } from '../src/research/gold.ts';
 import { makeTestRuntime } from './helpers.ts';
 
 function lead(id: string, url: string, overrides: Partial<Lead> = {}): Lead {
@@ -77,5 +77,30 @@ describe('role rules', () => {
     expect(classifyRole('job', 'Специалист по Яндекс Директ')).toBe('marketing');
     expect(classifyRole('job', 'Инженер по охране труда и технике безопасности')).not.toBe('security');
     expect(classifyRole('job', 'Специалист по информационной безопасности')).toBe('security');
+  });
+});
+
+describe('holdout gold set', () => {
+  it('uses a distinct deterministic sample for a non-empty salt', () => {
+    const leads = Array.from({ length: 60 }, (_, i) => lead(`x${i}`, `https://hh.ru/vacancy/${i}`));
+    const tuning = goldSample(leads, 20).map((l) => l.id).sort();
+    const holdout = goldSample(leads, 20, 'holdout-2026-12').map((l) => l.id).sort();
+    expect(holdout).toEqual(goldSample([...leads].reverse(), 20, 'holdout-2026-12').map((l) => l.id).sort());
+    expect(holdout).not.toEqual(tuning);
+  });
+
+  it('reports accuracy by role and prints it in the scorecard', () => {
+    const base = parseCsv(goldCsv([lead('r1', 'https://hh.ru/vacancy/1')]))[0]!;
+    const rows = [
+      { ...base, gold_is_post: '1', gold_role: 'backend', gold_pay: '200000', rules_role: 'backend' },
+      { ...base, gold_is_post: '1', gold_role: 'backend', rules_role: 'sales' },
+      { ...base, gold_is_post: '1', gold_role: 'qa', rules_role: 'qa', model_role: 'qa' },
+    ];
+    const score = scoreGold(rows);
+    expect(score.byRole.backend).toEqual({ rules: { n: 2, right: 1 }, model: { n: 0, right: 0 } });
+    expect(score.byRole.qa).toEqual({ rules: { n: 1, right: 1 }, model: { n: 1, right: 1 } });
+    const text = goldScoreText(score, 0.85);
+    expect(text).toContain('backend: 50% (n = 2)');
+    expect(text).toContain('qa: 100% (n = 1)');
   });
 });

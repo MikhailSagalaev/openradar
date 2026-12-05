@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ResearchDailyRow } from '../src/core/store.ts';
 import type { Lead } from '../src/core/types.ts';
 import { aggregateDay, addDays, buildIndex, ensureDailyCounts, indexCsv, PANEL_START } from '../src/research/index.ts';
+import { lineChart } from '../src/research/index-page.ts';
 import { makeTestRuntime } from './helpers.ts';
 
 function rows(day: string, hh: number, extra: Partial<ResearchDailyRow> = {}): ResearchDailyRow[] {
@@ -32,7 +33,7 @@ describe('openradar index', () => {
     expect(index.jobs.weekChange).toBe(20);
     expect(index.gigs.latest?.index).toBe(100);
     expect(index.roles.map((r) => r.slug)).toEqual(['backend']);
-    expect(indexCsv(index).split('\n')[0]).toBe('date,type,count,avg7,index');
+    expect(indexCsv(index).split('\n')[0]).toBe('date,type,count,avg7,index,sampled,calendar,avg7_low,avg7_high,index_low,index_high');
     expect(index.itJobs?.latest?.index).toBe(109.1);
     expect(index.byPlatform?.length).toBe(2);
     expect(index.weekdayProfile?.length).toBe(7);
@@ -126,5 +127,18 @@ describe('openradar index', () => {
     ]);
     const built = buildIndex(rows, new Date("2026-11-17T12:00:00Z"));
     expect((built.byPlatform ?? []).map((p) => p.platform)).toEqual(["hh.ru"]);
+  });
+
+  it('renders chart lines as valid SVG polylines, not nested markup', () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      date: addDays(PANEL_START, i),
+      count: 100 + i,
+      sampled: true,
+      avg7: 100 + i,
+      index: 100 + i,
+    }));
+    const html = lineChart(points, 'test chart');
+    expect(html).not.toMatch(/points="[^"]*<polyline/);
+    expect(html).toMatch(/<polyline fill="none" stroke="var\(--emerald\)" stroke-width="2\.5" stroke-linejoin="round" points="[\d.]+,[\d.]+(?: [\d.]+,[\d.]+)+"\/>/);
   });
 });

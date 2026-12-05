@@ -16,8 +16,13 @@ import { SOURCE_PRESETS, presetSource } from '../sources/presets.ts';
 import { OTHER_ROLE, roleDef, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { TECH_ROLES } from './report.ts';
 import { researchRecords } from './service.ts';
+import { mulberry32 } from './uncertainty.ts';
 
 export const INDEX_VERSION = 2;
+/** Bump when a feed joins or leaves either fixed panel. */
+export const PANEL_VERSION = 2;
+/** Bump when the base window or its rules change. */
+export const BASE_VERSION = 2;
 /** The first day all panel feeds were polled in full. */
 export const PANEL_START = '2026-10-30';
 /** Four whole weeks after the rules of 0.44 settled make 100; until they are over, the base is provisional. */
@@ -86,6 +91,20 @@ const REDO_DAYS = 2;
 
 const DAY_MS = 86_400_000;
 
+/** Calendar effects are flagged, not removed: two years of history are needed to estimate them. */
+export const CALENDAR_FLAGS: Array<{ from: string; to: string; label: string }> = [
+  { from: '2025-12-30', to: '2026-01-08', label: 'Новогодние каникулы / New Year holidays' },
+  { from: '2026-02-21', to: '2026-02-23', label: 'День защитника Отечества / Defender of the Fatherland Day' },
+  { from: '2026-03-07', to: '2026-03-09', label: 'Международный женский день / Women’s Day' },
+  { from: '2026-05-01', to: '2026-05-10', label: 'Майские праздники / May holidays' },
+  { from: '2026-06-11', to: '2026-06-14', label: 'День России / Russia Day' },
+  { from: '2026-11-03', to: '2026-11-04', label: 'День народного единства / National Unity Day' },
+];
+
+export function calendarFlag(day: string): string | undefined {
+  return CALENDAR_FLAGS.find((flag) => day >= flag.from && day <= flag.to)?.label;
+}
+
 export function addDays(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
@@ -128,6 +147,41 @@ function noteNewest(records: ResearchRecord[], newest: Map<string, number>): voi
   }
 }
 
+/** Observed age of the newest board number, to recalibrate the configured freshness gate. */
+export function freshnessDiagnostics(records: ResearchRecord[]): FreshnessDiagnostic[] {
+  const newest = new Map<string, number>();
+  noteNewest(records, newest);
+  const boards = new Map<string, number[]>();
+  for (const r of records) {
+    if (!r.number) continue;
+    const delta = (newest.get(r.number.board) ?? r.number.id) - r.number.id;
+    if (delta < 0) continue;
+    const list = boards.get(r.number.board) ?? [];
+    list.push(delta);
+    boards.set(r.number.board, list);
+  }
+  const percentile = (sorted: number[], q: number): number => {
+    const pos = (sorted.length - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return Math.round(sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo));
+  };
+  return [...boards.entries()]
+    .map(([board, values]) => {
+      const sorted = values.sort((a, b) => a - b);
+      const threshold = FRESH_NUMBERS[board] ?? Infinity;
+      return {
+        board,
+        threshold: Number.isFinite(threshold) ? threshold : 0,
+        n: sorted.length,
+        p50: percentile(sorted, 0.5),
+        p95: percentile(sorted, 0.95),
+        overThresholdPct: Math.round((sorted.filter((v) => v > threshold).length / sorted.length) * 1000) / 10,
+      };
+    })
+    .sort((a, b) => b.n - a.n);
+}
+
 /** Saves the days that are over and not saved yet, and redoes the last few. Returns the days saved. */
 export async function ensureDailyCounts(store: Store, now: Date = new Date(), options: DeriveOptions = {}): Promise<string[]> {
   if (!store.saveResearchDaily || !store.lastResearchDay) return [];
@@ -162,6 +216,36 @@ export interface IndexPoint {
   avg7?: number;
   /** avg7 against the base, base = 100. */
   index?: number;
+  /** A known calendar effect; the index is flagged, not seasonally adjusted. */
+  calendar?: string;
+  /** Approximate 95% band of the 7-day mean from a seeded Poisson-style resampling. */
+  avg7Low?: number;
+  avg7High?: number;
+  indexLow?: number;
+  indexHigh?: number;
+}
+
+export interface IndexMetadata {
+  panelVersion: number;
+  baseVersion: number;
+  sampledDays: number;
+  gapDays: string[];
+  calendarDays: Array<{ day: string; label: string }>;
+}
+
+export interface FreshnessGateInfo {
+  thresholds: Record<string, number>;
+  lookbackDays: number;
+  redoDays: number;
+}
+
+export interface FreshnessDiagnostic {
+  board: string;
+  threshold: number;
+  n: number;
+  p50: number;
+  p95: number;
+  overThresholdPct: number;
 }
 
 export interface IndexSeries {
@@ -224,12 +308,52 @@ export interface OpenradarIndex {
   weekdayProfile?: WeekdayPoint[];
   /** International (global & remote English-language) market index. */
   intl?: MarketSubIndex;
+  /** Panel and base versions, gaps and calendar flags needed to reproduce the series. */
+  meta?: IndexMetadata;
+  /** Configured freshness-gate thresholds; observed deltas come from `research freshness`. */
+  freshnessGate?: FreshnessGateInfo;
 }
 
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 
 /** A seven-day mean needs at least this many polled days in the window, so one gap does not fake a crash. */
 const MIN_AVG_DAYS = 4;
+
+function hashString(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Box–Muller standard normal; with a Poisson count the variance is approximately the mean. */
+function normalSample(rng: () => number): number {
+  const u = Math.max(1e-9, rng());
+  const v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+/** Seeded, approximate 95% band for a mean of daily counts; no extra store reads. */
+function bootstrapMeanBand(values: number[], seed: number, draws = 100): { low: number; high: number } | undefined {
+  if (values.length < 2) return undefined;
+  const rng = mulberry32(seed);
+  const means: number[] = [];
+  for (let d = 0; d < draws; d++) {
+    let sum = 0;
+    for (const value of values) {
+      const sd = Math.sqrt(Math.max(1, value));
+      sum += Math.max(0, value + sd * normalSample(rng));
+    }
+    means.push(sum / values.length);
+  }
+  means.sort((a, b) => a - b);
+  return {
+    low: means[Math.floor(means.length * 0.025)]!,
+    high: means[Math.floor(means.length * 0.975)]!,
+  };
+}
 
 /**
  * Computes 7-day rolling averages and index series.
@@ -251,10 +375,24 @@ function series(days: string[], counts: Map<string, number>, baseDays: string[],
   const points: IndexPoint[] = days.map((date, i) => {
     if (!polled(date)) return { date, count: 0, sampled: false };
     const point: IndexPoint = { date, count: rawValues[i]!, sampled: true };
+    const flag = calendarFlag(date);
+    if (flag) point.calendar = flag;
     const window = days.slice(Math.max(0, i - 6), i + 1).filter(polled);
     if (window.length >= MIN_AVG_DAYS) {
-      point.avg7 = round1(window.reduce((a, d) => a + (baseIndexByDay.get(d) ?? 0), 0) / window.length);
-      if (base) point.index = round1((point.avg7 / base) * 100);
+      const bandValues = window.map((d) => baseIndexByDay.get(d) ?? 0);
+      point.avg7 = round1(bandValues.reduce((a, v) => a + v, 0) / bandValues.length);
+      const band = bootstrapMeanBand(bandValues, hashString(date));
+      if (band) {
+        point.avg7Low = round1(band.low);
+        point.avg7High = round1(band.high);
+      }
+      if (base) {
+        point.index = round1((point.avg7 / base) * 100);
+        if (band) {
+          point.indexLow = round1((band.low / base) * 100);
+          point.indexHigh = round1((band.high / base) * 100);
+        }
+      }
     }
     return point;
   });
@@ -420,6 +558,21 @@ export function buildIndex(rows: ResearchDailyRow[], now: Date = new Date()): Op
   return {
     version: INDEX_VERSION,
     updatedAt: now.toISOString(),
+    meta: {
+      panelVersion: PANEL_VERSION,
+      baseVersion: BASE_VERSION,
+      sampledDays: sampledDays.size,
+      gapDays: [...notPolled],
+      calendarDays: days.flatMap((day) => {
+        const label = calendarFlag(day);
+        return label ? [{ day, label }] : [];
+      }),
+    },
+    freshnessGate: {
+      thresholds: { ...FRESH_NUMBERS },
+      lookbackDays: NUMBER_LOOKBACK_DAYS,
+      redoDays: REDO_DAYS,
+    },
     base: { ...BASE, provisional, days: baseDays.length },
     panel: PANEL,
     jobs: jobsSeries,
@@ -506,12 +659,30 @@ async function buildOpenradarIndex(store: Store, now: Date, options: DeriveOptio
 }
 
 export function indexCsv(index: OpenradarIndex): string {
-  const lines = ['date,type,count,avg7,index'];
+  const cell = (value: unknown): string => {
+    const text = value === undefined || value === null ? '' : String(value);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const lines = ['date,type,count,avg7,index,sampled,calendar,avg7_low,avg7_high,index_low,index_high'];
   const streams: Array<[string, IndexSeries]> = [['job', index.jobs], ['gig', index.gigs]];
   if (index.intl?.jobs.points.some((p) => p.count > 0)) streams.push(['intl-job', index.intl.jobs]);
   if (index.intl?.gigs.points.some((p) => p.count > 0)) streams.push(['intl-gig', index.intl.gigs]);
   for (const [type, s] of streams) {
-    for (const p of s.points) lines.push([p.date, type, p.sampled === false ? '' : p.count, p.avg7 ?? '', p.index ?? ''].join(','));
+    for (const p of s.points) {
+      lines.push([
+        p.date,
+        type,
+        p.sampled === false ? '' : p.count,
+        p.avg7 ?? '',
+        p.index ?? '',
+        p.sampled === false ? '0' : '1',
+        p.calendar ?? '',
+        p.avg7Low ?? '',
+        p.avg7High ?? '',
+        p.indexLow ?? '',
+        p.indexHigh ?? '',
+      ].map(cell).join(','));
+    }
   }
   return `${lines.join('\n')}\n`;
 }

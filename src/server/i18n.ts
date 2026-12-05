@@ -813,6 +813,7 @@ const CITY_EN: Record<string, string> = {
   "Люберцы": "Lyubertsy",
   "Королёв": "Korolyov",
   "Красногорск": "Krasnogorsk",
+  "Астана": "Astana",
   "Другие города": "Other cities",
   "Не указан": "Not stated",
 };

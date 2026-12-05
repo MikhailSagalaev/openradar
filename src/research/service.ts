@@ -8,7 +8,8 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { deriveRecord, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { ratesOf } from './fx.ts';
-import { MONTHS_GEN, buildReport, livePeriod, monthPeriod, REPORT_VERSION, type Report } from './report.ts';
+import { MONTHS_GEN, buildReport, livePeriod, monthPeriod, REPORT_VERSION, type DatasetCoverage, type Report } from './report.ts';
+import { loadValidation } from './validation.ts';
 
 /** Posts are read and derived a page at a time, so only one page of full texts is in memory. */
 const PAGE = 2_000;
@@ -150,26 +151,47 @@ async function buildLive(store: Store, now: Date, options: DeriveOptions): Promi
     period.label = clamped.label;
     period.from = `${first}T00:00:00.000Z`;
   }
-  const report = withRates(buildReport(records, period, 'live', now), await store.listFxRates?.(), period.to);
+  const report = withRates(buildReport(records, period, 'live', now, loadValidation(now)), await store.listFxRates?.(), period.to);
+  report.dataset = datasetCoverageOf(records, now);
   cached = { at: now.getTime(), report, records };
   saveLiveSnapshot();
   return cached;
 }
 
 /** The dataset CSV of one live build: built once per report build, not per request. */
-let csvCache: { build: object; csv: string } | undefined;
+let csvCache: { build: object; csv: string; coverage: DatasetCoverage } | undefined;
+
+/** The newest calendar day is withheld; the cutoff is exclusive. */
+export function datasetCutoff(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+export function datasetCoverageOf(records: ResearchRecord[], now: Date): DatasetCoverage {
+  const cutoff = datasetCutoff(now);
+  return {
+    asOf: now.toISOString(),
+    cutoff,
+    rows: records.filter((r) => r.date < cutoff).length,
+    posts: records.length,
+  };
+}
 
 /**
  * The live dataset as CSV, cached next to the live report and rebuilt only when the report
- * is. The held-back day is measured from the build time, the moment the records were read.
+ * is. Both the CSV and its coverage are measured from the build time, not the request time.
  */
-export async function liveDatasetCsv(store: Store, now: Date = new Date(), options: DeriveOptions = {}): Promise<string> {
+export async function liveDataset(store: Store, now: Date = new Date(), options: DeriveOptions = {}): Promise<{ csv: string; coverage: DatasetCoverage }> {
   const build = await liveReport(store, now, options);
-  if (csvCache?.build === build) return csvCache.csv;
+  if (csvCache?.build === build) return { csv: csvCache.csv, coverage: csvCache.coverage };
   const at = 'at' in build && typeof build.at === 'number' ? new Date(build.at) : now;
+  const coverage = datasetCoverageOf(build.records, at);
   const csv = datasetCsv(build.records, at);
-  csvCache = { build, csv };
-  return csv;
+  csvCache = { build, csv, coverage };
+  return { csv, coverage };
+}
+
+export async function liveDatasetCsv(store: Store, now: Date = new Date(), options: DeriveOptions = {}): Promise<string> {
+  return (await liveDataset(store, now, options)).csv;
 }
 
 export function previousMonth(now: Date): string {
@@ -190,7 +212,15 @@ export async function buildMonthReport(store: Store, slug: string, now: Date = n
     period.label = `${period.label} (с ${day(first)} ${month})`;
     period.phrase = `с ${day(first)} по ${last.getUTCDate()} ${month} ${last.getUTCFullYear()} года`;
   }
-  return withRates(buildReport(records, period, 'month', now), await store.listFxRates?.(), new Date(Date.parse(period.to) - 86_400_000).toISOString());
+  const report = withRates(buildReport(records, period, 'month', now, loadValidation(now)), await store.listFxRates?.(), new Date(Date.parse(period.to) - 86_400_000).toISOString());
+  // A finished month has no withheld day: the CSV of that snapshot would contain all of it.
+  report.dataset = {
+    asOf: now.toISOString(),
+    cutoff: period.to.slice(0, 10),
+    rows: records.filter((r) => r.date < period.to.slice(0, 10)).length,
+    posts: records.length,
+  };
+  return report;
 }
 
 /** Saves last month's report once; returns the period when a new snapshot was made. */
@@ -226,7 +256,7 @@ function csvCell(value: unknown): string {
  * figures and not the boards' content. The newest day is held back like the guest feed.
  */
 export function datasetCsv(records: ResearchRecord[], now: Date = new Date()): string {
-  const cutoff = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const cutoff = datasetCutoff(now);
   const rows = records
     .filter((r) => r.date < cutoff)
     .map((r) => [
