@@ -3,6 +3,7 @@ import type { Lead } from '../src/core/types.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import {
   digestKeyboard,
+  digestTags,
   formatDigestHeader,
   formatDigestLead,
   runDigestIfDue,
@@ -71,6 +72,8 @@ describe('group digest formatting', () => {
     expect(text).not.toContain('@telegram_user');
     expect(text).not.toContain('+7 999 123-45-67');
     expect(text).toContain('href="https://openradar.fun/leads/abc123"');
+    expect(text).toContain('#вакансия');
+    expect(text).toContain('#React');
 
     expect(digestKeyboard(lead, PUBLIC_URL)).toEqual({
       inline_keyboard: [[
@@ -78,6 +81,17 @@ describe('group digest formatting', () => {
         { text: 'Лента openradar', url: 'https://openradar.fun' },
       ]],
     });
+  });
+
+  it('adds tags for type, remote work, role and skills', () => {
+    const lead = makeLead('tagged', '2026-11-01T00:00:00Z', {
+      type: 'job',
+      direction: 'Backend',
+      skills: ['Node.js', 'C++', 'PostgreSQL'],
+      isRemote: true,
+      city: '',
+    });
+    expect(digestTags(lead)).toEqual(['#вакансия', '#удалённо', '#Backend', '#Node_js', '#C']);
   });
 
   it('signs the apply link when a share secret is configured', () => {
@@ -159,7 +173,7 @@ describe('digest watermark', () => {
     expect(summary.leads).toBe(1);
   });
 
-  it('the retry after a failure sends a header and one card with a button', async () => {
+  it('the retry after a failure sends one card with a button', async () => {
     vi.setSystemTime(new Date('2026-11-01T07:00:00Z'));
     const bodies: Array<Record<string, unknown>> = [];
     const summary = await runDigestIfDue({
@@ -173,11 +187,11 @@ describe('digest watermark', () => {
     });
     expect(summary.sent).toBe(true);
     expect(summary.leads).toBe(1);
-    expect(summary.messages).toBe(2);
-    expect(bodies).toHaveLength(2);
-    expect(bodies[0]?.text).toContain('лучшие за 6 ч');
-    expect(String(bodies[1]?.text)).toContain('digest-lead-1');
-    expect(bodies[1]?.reply_markup).toEqual({
+    expect(summary.messages).toBe(1);
+    expect(bodies).toHaveLength(1);
+    expect(String(bodies[0]?.text)).toContain('digest-lead-1');
+    expect(String(bodies[0]?.text)).not.toContain('лучшие за 6 ч');
+    expect(bodies[0]?.reply_markup).toEqual({
       inline_keyboard: [[
         { text: 'Откликнуться ↗', url: 'https://openradar.fun/leads/digest-lead-1' },
         { text: 'Лента openradar', url: 'https://openradar.fun' },
@@ -202,7 +216,7 @@ describe('manual digest', () => {
     await store.insertLead(makeLead('manual-1', '2026-11-01T00:00:00Z', { score: 90 }));
     const fetchImpl = vi.fn(async () => okResponse());
     const summary = await sendDigestNow({ store, env, logger, fetchImpl }, 6, { dryRun: true });
-    expect(summary).toEqual({ sent: true, leads: 1, messages: 2 });
+    expect(summary).toEqual({ sent: true, leads: 1, messages: 1 });
     expect(fetchImpl).not.toHaveBeenCalled();
     await store.close();
   });

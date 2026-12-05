@@ -36,7 +36,7 @@ const DEFAULT_MAX_LEADS = 5;
 /** Raw score floor — the digest is for the best of the fresh stream, not for everything. */
 const DEFAULT_MIN_SCORE = 75;
 /** Post body kept in a card; Telegram's HTML limit is 4096 characters per message. */
-const MAX_SNIPPET = 280;
+const MAX_SNIPPET = 520;
 const MAX_TITLE = 110;
 const BLOCKED_FLAGS = new Set(['channel_ad', 'digest', 'mlm', 'mystery_shopper']);
 const EXCLUDED_STATUSES = new Set(['rejected', 'failed', 'duplicate', 'applied', 'in_work']);
@@ -58,6 +58,36 @@ function snippet(text: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
   return clean ? truncate(clean, MAX_SNIPPET) : '';
+}
+
+/** Telegram hashtags: Cyrillic-friendly, no punctuation that would break the tag. */
+function digestTag(value: string): string | undefined {
+  const clean = normalizeWhitespace(value)
+    .replace(/[^\p{L}\p{N}_]+/gu, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 28);
+  return clean && !/^\d/.test(clean) ? `#${clean}` : undefined;
+}
+
+/** The card's tags: offer type, remote flag, role and the strongest skills. */
+export function digestTags(lead: Lead, max = 5): string[] {
+  const wanted = [
+    lead.type === 'job' ? 'вакансия' : 'задача',
+    lead.isRemote || lead.workplaceType === 'remote' || /^(?:онлайн|удал)/i.test(lead.city ?? '') ? 'удалённо' : '',
+    lead.direction ?? '',
+    ...(lead.skills ?? []).slice(0, max),
+  ];
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const item of wanted) {
+    const tag = digestTag(item);
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    tags.push(tag);
+    if (tags.length >= max) break;
+  }
+  return tags;
 }
 
 function plural(n: number, one: string, few: string, many: string): string {
@@ -137,12 +167,14 @@ export function formatDigestLead(lead: Lead, publicUrl: string, env: Pick<Env, '
   const pay = digestMoney(lead);
   const skills = (lead.skills ?? []).slice(0, 6).map((skill) => truncate(normalizeWhitespace(skill), 24)).filter(Boolean);
   const body = snippet(lead.text);
+  const tags = digestTags(lead);
   return [
     `<b>${kind}</b> · <b>${title}</b>`,
     place ? escapeHtml(place) : '',
     pay ? `💰 ${escapeHtml(pay)}` : '',
     skills.length ? `🧩 ${escapeHtml(skills.join(' · '))}` : '',
     body ? escapeHtml(body) : '',
+    tags.length ? escapeHtml(tags.join(' ')) : '',
     `<a href="${escapeHtml(leadShareUrl(lead, env, base))}">Открыть на сайте</a>`,
   ]
     .filter(Boolean)
@@ -181,10 +213,8 @@ export async function buildDigestMessages(
   const base = publicBase(env);
   return {
     leads,
-    messages: [
-      { text: formatDigestHeader(leads, hours, base) },
-      ...leads.map((lead) => ({ text: formatDigestLead(lead, base, env), reply_markup: digestKeyboard(lead, base, env) })),
-    ],
+    // Only one message per offer: group members asked for the cards without a summary bubble.
+    messages: leads.map((lead) => ({ text: formatDigestLead(lead, base, env), reply_markup: digestKeyboard(lead, base, env) })),
   };
 }
 
