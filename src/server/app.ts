@@ -228,7 +228,7 @@ class LeadCardNotFound extends Error {}
  * malformed URL that can never resolve, so the card route answers 410 instead of 404: crawlers
  * drop a 410 permanently, while a 404 invites them back to the same dead URL.
  */
-const LEAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/;
+const LEAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 
 async function getAuthDisplay(c: Context, runtime: Runtime): Promise<AuthDisplay | undefined> {
