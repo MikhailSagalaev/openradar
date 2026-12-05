@@ -116,6 +116,7 @@ import {
   assembleSitemaps,
   type SitemapBundle,
 } from './seo.ts';
+import { isValidIndexNowKey } from '../net/indexnow.ts';
 import { renderApiCatalog, renderOpenApi } from './openapi.ts';
 import { liveDataset, liveReport, monthSnapshot } from '../research/service.ts';
 import { renderAcademicPaperLatex, renderEmbedPage, renderMethodologyPage, renderReportPage, renderRolePage } from '../research/pages.ts';
@@ -3778,6 +3779,19 @@ export function createApp(runtime: Runtime): Hono {
       'content-type': 'text/plain; charset=utf-8',
     });
   });
+
+  // IndexNow proof-of-ownership file: /{key}.txt with the key itself as the body. Bing,
+  // Yandex, Seznam and Naver fetch it once before accepting submissions. Crawlers are not
+  // rate limited here (RFC 9309 discipline for robots.txt applies to this file too).
+  const indexNowKey = runtime.env.RADAR_INDEXNOW_KEY;
+  if (indexNowKey && isValidIndexNowKey(indexNowKey)) {
+    app.get(`/${indexNowKey}.txt`, (c) =>
+      c.text(indexNowKey, 200, {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'public, max-age=86400',
+      }),
+    );
+  }
 
   // Crawlers re-fetch sitemaps often. The expensive part (leads, roles, employers) is
   // cached and shared by parallel requests. The XML is built per request from that
