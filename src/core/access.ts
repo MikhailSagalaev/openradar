@@ -22,7 +22,7 @@ export function parseTierDelays(raw: string | undefined): Record<ViewerTier, num
   for (const part of raw.split(',')) {
     const [key, value] = part.split('=').map((item) => item.trim());
     const minutes = Number(value);
-    if (key && key in delays && key !== 'admin' && Number.isFinite(minutes) && minutes >= 0) {
+    if (key && Object.hasOwn(delays, key) && key !== 'admin' && Number.isFinite(minutes) && minutes >= 0) {
       delays[key as ViewerTier] = minutes;
     }
   }

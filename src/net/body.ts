@@ -35,7 +35,7 @@ export async function readTextLimited(response: ReadableResponse, limit: number 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let received = 0;
-  let text = '';
+  const chunks: string[] = [];
   for (;;) {
     const { done, value } = await reader.read();
     if (done || !value) break;
@@ -44,9 +44,11 @@ export async function readTextLimited(response: ReadableResponse, limit: number 
       await reader.cancel().catch(() => {});
       throw new ResponseTooLargeError(limit);
     }
-    text += decoder.decode(value, { stream: true });
+    // Chunks are joined once: repeated concat copies the whole body on every read.
+    chunks.push(decoder.decode(value, { stream: true }));
   }
-  return text + decoder.decode();
+  chunks.push(decoder.decode());
+  return chunks.join('');
 }
 
 export async function readJsonLimited<T = unknown>(response: ReadableResponse, limit: number = MAX_RESPONSE_BYTES): Promise<T> {

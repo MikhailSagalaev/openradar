@@ -36,6 +36,9 @@ export function canonicalizeUrl(raw: string, base?: string): string | undefined 
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
     url.hash = '';
     url.hostname = url.hostname.toLowerCase();
+    // http and https name the same board page: one key, or the same vacancy hashes twice.
+    if (url.protocol === 'http:') url.protocol = 'https:';
+    if (url.port === '80' || url.port === '443') url.port = '';
     if (HH_MIRROR_HOST.test(url.hostname) && /^\/vacancy\/\d+(?:\/|$)/.test(url.pathname)) {
       url.protocol = 'https:';
       url.hostname = 'hh.ru';

@@ -12,7 +12,17 @@ function hubFetch(app: ReturnType<typeof createApp>): typeof fetch {
   return ((input: RequestInfo | URL, init?: RequestInit) => app.request(String(input), init)) as typeof fetch;
 }
 
-const python = spawnSync('python3', ['--version']).status === 0;
+/** The interpreter command that is Python 3, or null: Windows ships «py -3», not «python3». */
+function python3Command(): string[] | null {
+  for (const candidate of [['python3'], ['python'], ['py', '-3']]) {
+    const [bin, ...rest] = candidate;
+    const probe = spawnSync(bin!, [...rest, '--version'], { encoding: 'utf8' });
+    if (probe.stdout?.includes('Python 3')) return candidate;
+  }
+  return null;
+}
+
+const python = python3Command();
 
 describe('TypeScript client', () => {
   it('observes, reads its rating and the feed through a hub', async () => {
@@ -50,7 +60,8 @@ describe('TypeScript client', () => {
 describe.skipIf(!python)('Python SDK', () => {
   it('produces events and auth headers the hub accepts', async () => {
     const script = path.resolve('sdk/python/tests/test_sdk.py');
-    const run = spawnSync('python3', [script, '--emit'], { encoding: 'utf8' });
+    const [bin, ...rest] = python!;
+    const run = spawnSync(bin!, [...rest, script, '--emit'], { encoding: 'utf8' });
     expect(run.status, run.stderr).toBe(0);
     const out = JSON.parse(run.stdout) as { pubkey: string; events: unknown[]; auth: string };
     for (const event of out.events) expect(verifyEvent(event).ok).toBe(true);

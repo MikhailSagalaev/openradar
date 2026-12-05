@@ -28,9 +28,14 @@ export interface RobotsVerdict {
   reason?: string;
 }
 
+/** Product token of a User-agent: value, version and comment are not the robot's name. */
+function tokenOf(agent: string): string {
+  return agent.toLowerCase().split(/[/\s]/)[0]!.trim();
+}
+
 /** Rules of the group that applies to `token`, from the text of a robots.txt. */
 export function rulesFor(robotsTxt: string, token: string): RobotsRule[] {
-  const wanted = token.toLowerCase();
+  const wanted = tokenOf(token);
   const groups: Array<{ agents: string[]; rules: RobotsRule[] }> = [];
   let current: { agents: string[]; rules: RobotsRule[] } | undefined;
   let lastWasAgent = false;
@@ -56,8 +61,8 @@ export function rulesFor(robotsTxt: string, token: string): RobotsRule[] {
       lastWasAgent = false;
     }
   }
-  const own = groups.filter((g) => g.agents.includes(wanted));
-  const chosen = own.length ? own : groups.filter((g) => g.agents.includes('*'));
+  const own = groups.filter((g) => g.agents.some((agent) => tokenOf(agent) === wanted));
+  const chosen = own.length ? own : groups.filter((g) => g.agents.some((agent) => tokenOf(agent) === '*'));
   return chosen.flatMap((g) => g.rules);
 }
 

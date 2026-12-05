@@ -5,16 +5,15 @@
 
 import { RUB_PER, usdPer } from './fx.ts';
 
-export type PaymentPeriod = 'monthly' | 'hourly' | 'fixed';
+export type PaymentPeriod = 'monthly' | 'hourly' | 'fixed' | 'yearly';
 
 /**
  * Pay stated for the whole year. A yearly sum is a monthly figure only after it is divided by
  * twelve, so the period says «yearly»: the feed stops printing an annual sum as «a month» and
- * the digest stops scaling it as one. `Lead.paymentPeriod` in `types.ts` still names only
- * monthly/hourly/fixed, so the value travels under that type; widening that union (and the
- * `period` mapping in `research/derive.ts`) is the follow-up outside this file.
+ * the digest stops scaling it as one. `types.ts` names the same union (`PaymentPeriodValue`),
+ * so the value travels without a cast.
  */
-export const YEARLY_PAYMENT_PERIOD = 'yearly' as unknown as PaymentPeriod;
+export const YEARLY_PAYMENT_PERIOD: PaymentPeriod = 'yearly';
 
 export interface SalaryInfo {
   paymentPeriod: PaymentPeriod;
@@ -122,9 +121,11 @@ export function detectPaymentPeriod(text: string, defaultType: 'job' | 'gig' = '
     lower.includes('в час') ||
     lower.includes('за час') ||
     lower.includes('per hour') ||
+    lower.includes('/hour') ||
     lower.includes('/hr') ||
     lower.includes('$/h') ||
     lower.includes('hourly') ||
+    lower.includes('почас') ||
     lower.includes('per uur') ||
     lower.includes('/uur') ||
     lower.includes('pro stunde') ||
@@ -207,9 +208,15 @@ function reconcileRange(min: number, max: number): { min: number; max: number } 
   return undefined;
 }
 
-export function parseSalaryRange(text: string): { min?: number; max?: number } {
+/** Below this a figure is not monthly or project pay: «3-5 лет опыта» has numbers of its own. */
+const MIN_AMOUNT_DEFAULT = 100;
+/** An hourly rate is a small number by design: «$50/hour», «1 200 ₽/час». */
+const MIN_HOURLY_AMOUNT = 1;
+
+export function parseSalaryRange(text: string, options: { minAmount?: number } = {}): { min?: number; max?: number } {
   // Strip currency symbols in front of digits, e.g. $3000 -> 3000
   const clean = normalizeMoneyText(text).replace(/zł|[$€₽£₸₴₹]/gi, ' ').replace(/\s+/g, ' ');
+  const minAmount = options.minAmount ?? MIN_AMOUNT_DEFAULT;
 
   // Match pattern "от X до Y" or "X - Y"
   const rangeMatch = clean.match(/(?:от\s+)?(\d[\d\s.,]*\d|\d+)\s*(?:-|до|—|–)\s*(\d[\d\s.,]*\d|\d+)/i);
@@ -242,7 +249,7 @@ export function parseSalaryRange(text: string): { min?: number; max?: number } {
   const singleMatch = clean.match(/(\d[\d\s.,]*\d|\d+)/);
   if (singleMatch && singleMatch[1]) {
     const val = parseFloat(singleMatch[1].replace(/[\s,]+/g, ''));
-    if (!Number.isNaN(val) && val >= 100 && val <= 50_000_000) return { min: val, max: val };
+    if (!Number.isNaN(val) && val >= minAmount && val <= 50_000_000) return { min: val, max: val };
   }
 
   return {};
@@ -253,13 +260,13 @@ const CURRENCY_UNIT = String.raw`₽|руб(?:лей|ля|ль|\.|,)?|р\.|usd|\
 // "150 000 руб". Otherwise it is a list, and "Команда 5, 120 000 ₽" must not read as 5 120 000.
 const AMOUNT_PATTERN = String.raw`\d{1,3}(?:[ ,]\d{3})+(?!\d)|\d+`;
 
-function parseAmount(raw: string | undefined): number | undefined {
+function parseAmount(raw: string | undefined, minAmount: number = MIN_AMOUNT_DEFAULT): number | undefined {
   if (!raw) return undefined;
   const cleaned = raw.trim().replace(/^[,.\s]+|[,.\s]+$/g, '');
   const value = Number.parseFloat(cleaned.replace(/[\s,]+/g, ''));
   if (!Number.isFinite(value)) return undefined;
   // Filter out years, small counts and absurd numbers
-  if (value < 100 || value > 50_000_000) return undefined;
+  if (value < minAmount || value > 50_000_000) return undefined;
   return Math.round(value);
 }
 
@@ -268,14 +275,15 @@ function parseAmount(raw: string | undefined): number | undefined {
  * marker word ("оклад", "вилка"). Without an anchor, numbers like "3 - 5 лет
  * опыта" must not become a salary, so nothing is returned.
  */
-export function extractAnchoredSalary(text: string): { min?: number; max?: number } {
+export function extractAnchoredSalary(text: string, options: { minAmount?: number } = {}): { min?: number; max?: number } {
   const source = normalizeMoneyText(text.replace(/\u00a0/g, ' '));
+  const minAmount = options.minAmount ?? MIN_AMOUNT_DEFAULT;
 
   // "от 150 000 до 250 000 руб", "150 000 - 250 000 руб"
   const range = new RegExp(`(${AMOUNT_PATTERN})\\s*(?:-|—|–|до)\\s*(${AMOUNT_PATTERN})\\s*(?:${CURRENCY_UNIT})(?![a-z])`, 'i').exec(source);
   if (range?.[1] && range[2]) {
-    const min = parseAmount(range[1]);
-    const max = parseAmount(range[2]);
+    const min = parseAmount(range[1], minAmount);
+    const max = parseAmount(range[2], minAmount);
     if (min !== undefined && max !== undefined) {
       const reconciled = reconcileRange(min, max);
       if (reconciled) return reconciled;
@@ -286,8 +294,8 @@ export function extractAnchoredSalary(text: string): { min?: number; max?: numbe
   // "Engineer: $184,800 - $250,000, Sr. Engineer: $223,600 - $302,500"; a bonus does not join.
   let tiers: { min: number; max: number } | undefined;
   for (const m of source.matchAll(new RegExp(`(?<![\\p{L}\\d/$])([$€₸₴£])\\s*(${AMOUNT_PATTERN})\\s*(?:-|—|–)\\s*[$€₸₴£]?\\s*(${AMOUNT_PATTERN})`, 'giu'))) {
-    const rawMin = parseAmount(m[2]);
-    const rawMax = parseAmount(m[3]);
+    const rawMin = parseAmount(m[2], minAmount);
+    const rawMax = parseAmount(m[3], minAmount);
     if (rawMin === undefined || rawMax === undefined) continue;
     const pair = reconcileRange(rawMin, rawMax);
     if (!pair) continue;
@@ -300,21 +308,21 @@ export function extractAnchoredSalary(text: string): { min?: number; max?: numbe
   // Marker word anchors the amount even without a currency unit: "оклад 150 000"
   const marked = new RegExp(`(?:оклад|зарплат[а-я]*|вилка|ставка)\\s*(?:от\\s*)?(${AMOUNT_PATTERN})`, 'i').exec(source);
   if (marked?.[1]) {
-    const value = parseAmount(marked[1]);
+    const value = parseAmount(marked[1], minAmount);
     if (value !== undefined) return { min: value, max: value };
   }
 
   // Currency unit anchors the amount: "150 000 руб", "от 200 000 руб", "350,800 USD"
   const unitAfter = new RegExp(`(${AMOUNT_PATTERN})\\s*(?:${CURRENCY_UNIT})(?![a-z])`, 'i').exec(source);
   if (unitAfter?.[1]) {
-    const value = parseAmount(unitAfter[1]);
+    const value = parseAmount(unitAfter[1], minAmount);
     if (value !== undefined) return { min: value, max: value };
   }
 
   // Symbol before the amount: "$5000", "€3000", "$350,800"
   const unitBefore = new RegExp(`(?<![\\p{L}\\d/$])([$€₸₴£])\\s*(${AMOUNT_PATTERN})`, 'iu').exec(source);
   if (unitBefore?.[2]) {
-    const value = parseAmount(unitBefore[2]);
+    const value = parseAmount(unitBefore[2], minAmount);
     if (value !== undefined) return { min: value, max: value };
   }
 
@@ -355,6 +363,8 @@ export function normalizeSalary(input: {
 }): SalaryInfo {
   const combinedText = `${input.rawSalary ?? ''} ${input.text ?? ''}`.trim();
   let period = detectPaymentPeriod(combinedText, input.type ?? 'gig');
+  // An hourly rate is small by design: the same «50» is $50/hour, not a monthly sum of $50.
+  const minAmount = period === 'hourly' ? MIN_HOURLY_AMOUNT : MIN_AMOUNT_DEFAULT;
   const daily = period !== 'hourly' && DAILY_RATE.test(combinedText);
   const rawCurrency = input.rawSalary ? detectCurrency(input.rawSalary) : 'RUB';
   const explicitRawNonRub = Boolean(
@@ -381,13 +391,13 @@ export function normalizeSalary(input: {
   let max = input.budget;
 
   if (input.rawSalary) {
-    const parsed = parseSalaryRange(input.rawSalary);
+    const parsed = parseSalaryRange(input.rawSalary, { minAmount });
     if (parsed.min !== undefined) min = parsed.min;
     if (parsed.max !== undefined) max = parsed.max;
   } else {
     // Free text is only mined for salaries anchored to a currency/marker;
     // otherwise "3 - 5 лет опыта" would become a salary range.
-    const anchored = extractAnchoredSalary(input.text ?? '');
+    const anchored = extractAnchoredSalary(input.text ?? '', { minAmount });
     if (anchored.min !== undefined && (input.budget === undefined || (anchored.max !== undefined && anchored.min !== anchored.max))) {
       min = anchored.min;
       max = anchored.max ?? anchored.min;
@@ -405,6 +415,7 @@ export function normalizeSalary(input: {
   // Bounds by period (the JobSpy rule): an «hourly» rate of $500+ is a monthly or yearly figure
   // under a wrong label, and a day rate over $1500 is not one.
   if (period === 'hourly' && top > 500) period = input.type === 'job' ? 'monthly' : 'fixed';
+  // «$26.00 to $28.50» with no unit is an hourly band, not a monthly salary of $28.
   const rawTop = max ?? min ?? 0;
   if (input.type === 'job' && period === 'monthly' && !daily && rawTop >= 8 && rawTop <= 95 && /^(?:USD|EUR|GBP|CAD|AUD|CHF)$/.test(currency)) {
     period = 'hourly';
