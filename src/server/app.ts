@@ -223,6 +223,13 @@ function currentUser(c: Context, runtime: Runtime): Promise<UserRecord | undefin
 /** A lead card that does not exist (or is not visible): the cached renderer signals 404 with it. */
 class LeadCardNotFound extends Error {}
 
+/**
+ * A lead id is a UUID or a short source-derived slug. Anything else ("null", "undefined") is a
+ * malformed URL that can never resolve, so the card route answers 410 instead of 404: crawlers
+ * drop a 410 permanently, while a 404 invites them back to the same dead URL.
+ */
+const LEAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
 
 async function getAuthDisplay(c: Context, runtime: Runtime): Promise<AuthDisplay | undefined> {
   const user = await currentUser(c, runtime);
@@ -2685,6 +2692,11 @@ ${jsonForScript({
     const lang = resolveLang(c);
     const viewer = await viewerFromRequest(c, runtime);
     const id = c.req.param('id');
+    // A malformed id ("null", "undefined", an empty slot from a broken share) can never become a
+    // lead. Answer 410 so crawlers drop the URL instead of re-fetching a 404 forever.
+    if (!LEAD_ID_PATTERN.test(id)) {
+      return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 410);
+    }
     // Guests without any session cookie share one cached render per card+language; everyone
     // else (members, admins, the lead's author) renders live, so tier content never mixes.
     const shareToken = c.req.query('r');
