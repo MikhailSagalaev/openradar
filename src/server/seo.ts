@@ -2242,9 +2242,15 @@ export const SITEMAP_MAX_BYTES = 50 * 1024 * 1024;
  * backlog simply expires before it is fetched (measured: 948 of 164 821 after
  * three weeks). Handing it only what it can reasonably take — the freshest
  * 20 000 — lets the whole set be crawled instead of a random slice.
+ *
+ * The cap also splits weeks: at 20 000 the newest weekly file swallowed the
+ * entire budget, so the index advertised one lead file and left the rest of the
+ * week's cards unreachable through the sitemap. 45 000 keeps the advertised set
+ * within the crawl budget while letting two weekly files exist at once, so a
+ * fresh post survives the week boundary instead of being dropped on Monday.
  * 0 turns the cap off (self-hosted nodes that want the archive listed).
  */
-export const SITEMAP_MAX_LEADS = 20_000;
+export const SITEMAP_MAX_LEADS = 45_000;
 
 /** Complete date, or date plus time and a timezone. Fractional seconds are allowed. */
 export const W3C_LASTMOD = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
