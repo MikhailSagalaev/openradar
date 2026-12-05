@@ -1,6 +1,7 @@
 import { SCORE_DECAY_PER_HOUR, type Store } from '../core/store.ts';
 import { digestMoney } from '../core/subscriptions.ts';
 import { qualityFlagsOf } from '../core/quality.ts';
+import { leadShareUrl } from '../core/share-link.ts';
 import { escapeHtml, normalizeWhitespace, toPlainText, truncate } from '../core/text.ts';
 import type { Env, Lead, Logger } from '../core/types.ts';
 import { telegramApi } from './subscriptions.ts';
@@ -44,10 +45,6 @@ let lastDigestAt: number | undefined;
 
 function publicBase(env: Pick<Env, 'RADAR_PUBLIC_URL'>): string {
   return (env.RADAR_PUBLIC_URL || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
-}
-
-function leadUrl(base: string, id: string): string {
-  return `${base}/leads/${encodeURIComponent(id)}`;
 }
 
 /** A card must never carry an email, phone or @handle from the source text into a public group. */
@@ -127,7 +124,7 @@ export function formatDigestHeader(leads: Lead[], hours: number, publicUrl: stri
 }
 
 /** One Telegram-native lead card: type, pay, place, skills, short body and a site link. */
-export function formatDigestLead(lead: Lead, publicUrl: string): string {
+export function formatDigestLead(lead: Lead, publicUrl: string, env: Pick<Env, 'RADAR_WEB_KEY_SECRET' | 'RADAR_ADMIN_TOKEN'> = {}): string {
   const base = publicBase({ RADAR_PUBLIC_URL: publicUrl });
   const title = escapeHtml(truncate(normalizeWhitespace(lead.title) || 'Без названия', MAX_TITLE));
   const kind = lead.type === 'job' ? '💼 Вакансия' : '📋 Задача';
@@ -146,19 +143,19 @@ export function formatDigestLead(lead: Lead, publicUrl: string): string {
     pay ? `💰 ${escapeHtml(pay)}` : '',
     skills.length ? `🧩 ${escapeHtml(skills.join(' · '))}` : '',
     body ? escapeHtml(body) : '',
-    `<a href="${escapeHtml(leadUrl(base, lead.id))}">Открыть на сайте</a>`,
+    `<a href="${escapeHtml(leadShareUrl(lead, env, base))}">Открыть на сайте</a>`,
   ]
     .filter(Boolean)
     .join('\n\n');
 }
 
 /** The apply button goes straight to the lead page, where the source and response links are. */
-export function digestKeyboard(lead: Lead, publicUrl: string): DigestMessage['reply_markup'] {
+export function digestKeyboard(lead: Lead, publicUrl: string, env: Pick<Env, 'RADAR_WEB_KEY_SECRET' | 'RADAR_ADMIN_TOKEN'> = {}): DigestMessage['reply_markup'] {
   const base = publicBase({ RADAR_PUBLIC_URL: publicUrl });
   return {
     inline_keyboard: [
       [
-        { text: 'Откликнуться ↗', url: leadUrl(base, lead.id) },
+        { text: 'Откликнуться ↗', url: leadShareUrl(lead, env, base) },
         { text: 'Лента openradar', url: base },
       ],
     ],
@@ -186,7 +183,7 @@ export async function buildDigestMessages(
     leads,
     messages: [
       { text: formatDigestHeader(leads, hours, base) },
-      ...leads.map((lead) => ({ text: formatDigestLead(lead, base), reply_markup: digestKeyboard(lead, base) })),
+      ...leads.map((lead) => ({ text: formatDigestLead(lead, base, env), reply_markup: digestKeyboard(lead, base, env) })),
     ],
   };
 }

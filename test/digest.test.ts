@@ -80,6 +80,15 @@ describe('group digest formatting', () => {
     });
   });
 
+  it('signs the apply link when a share secret is configured', () => {
+    const lead = makeLead('signed', '2026-11-01T00:00:00Z', { score: 90 });
+    const signedEnv = testEnv({ RADAR_WEB_KEY_SECRET: 'secret' });
+    const text = formatDigestLead(lead, PUBLIC_URL, signedEnv);
+    const button = digestKeyboard(lead, PUBLIC_URL, signedEnv)?.inline_keyboard[0]?.[0];
+    expect(text).toContain('/leads/signed?r=');
+    expect(button?.url).toContain('/leads/signed?r=');
+  });
+
   it('counts both kinds of leads in the header', () => {
     const leads = [
       makeLead('j1', '2026-11-01T00:00:00Z', { type: 'job' }),

@@ -81,6 +81,7 @@ import {
 } from './ui.ts';
 import { getTranslations, resolveLang, translateSkill, translateSourceTitle, type SupportedLang } from './i18n.ts';
 import { canSeeContacts, delayMinutes, viewerCanSeeLead, visibleBefore } from '../core/access.ts';
+import { isSharedLeadLink } from '../core/share-link.ts';
 import { redactLead } from '../core/contacts.ts';
 import { observationToRawLead, parseObservation } from '../core/observation.ts';
 import { isNostrAuthHeader, verifyHttpAuth } from '../net/protocol.ts';
@@ -2573,11 +2574,13 @@ export function createApp(runtime: Runtime): Hono {
     const id = c.req.param('id');
     // Guests without any session cookie share one cached render per card+language; everyone
     // else (members, admins, the lead's author) renders live, so tier content never mixes.
-    const anonymous = viewer.tier === 'guest' && !getCookie(c, 'radar_session');
+    const shareToken = c.req.query('r');
+    // A signed link from a group digest opens the card at once; without one, guests keep the tier delay.
+    const anonymous = viewer.tier === 'guest' && !getCookie(c, 'radar_session') && !shareToken;
     const renderCard = async (): Promise<string> => {
       const stored = await runtime.store.getLead(id);
-      // Whoever brought a lead sees it at once, before the tier delay lets others see it.
-      if (!stored || !(viewerCanSeeLead(viewer, stored, runtime.access) || await broughtBy(viewer, stored.id))) {
+      // Whoever brought a lead, or a holder of its signed share link, sees it before the tier delay.
+      if (!stored || !(isSharedLeadLink(stored, shareToken, runtime.env) || viewerCanSeeLead(viewer, stored, runtime.access) || await broughtBy(viewer, stored.id))) {
         throw new LeadCardNotFound();
       }
       const lead = projectContacts(stored, viewer);
