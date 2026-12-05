@@ -211,6 +211,15 @@ export function applyRules(
   // vacancies (an executive assistant, a benefits analyst) list data entry among the duties.
   reasons.push(...spamReasons(lead.title, lead.text, lead.currency));
 
+  // A résumé in a Telegram chat must be rejected at ingest, not only by the refilter pass:
+  // hasWorkOfferSignals() alone lets it through when the skills list is non-empty, which is
+  // most self-promotions. A hiring board is different — its posts are vacancies by definition.
+  const isHiringBoard = source.kind === 'hh' || source.kind === 'ats' || source.kind === 'adzuna'
+    || source.kind === 'arbeitnow' || source.kind === 'trudvsem' || source.kind === 'remotive';
+  if (!isHiringBoard && reasons.length === 0 && isSelfPromotion(`${lead.title}\n${lead.text}`)) {
+    reasons.push('spam:SELF_PROMOTION');
+  }
+
   const isFreeTextTelegram =
     source.kind === 'telegram' || source.kind === 'telegram-account' || source.config.userTelegram === true;
   if (isFreeTextTelegram && reasons.length === 0) {
