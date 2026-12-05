@@ -29,6 +29,7 @@ import { loadEnv } from '../config.ts';
 import { runMigrations } from '../store/migrator.ts';
 import { VERSION } from '../version.ts';
 import { generateConnector } from './generator.ts';
+import { INDEXNOW_MAX_URLS, isValidIndexNowKey, submitIndexNow } from '../net/indexnow.ts';
 
 const SOURCE_KINDS: SourceKind[] = ['rss', 'telegram', 'telegram-account', 'kwork', 'webhook', 'imap', 'trudvsem'];
 
@@ -321,7 +322,57 @@ function buildProgram(): Command {
     });
 
   program
-    .command('init')
+    .command('indexnow')
+    .description('Announce fresh lead URLs to Bing, Yandex, Seznam and Naver (IndexNow)')
+    .option('--hours <n>', 'Window of freshly seen leads, in hours', '24')
+    .option('--limit <n>', 'Maximum URLs to submit (IndexNow caps a batch at 10 000)', '5000')
+    .option('--apply', 'Actually submit; without it the command only prints what would be sent')
+    .action(async (options: { hours: string; limit: string; apply?: boolean }) => {
+      const env = loadEnv();
+      const key = env.RADAR_INDEXNOW_KEY;
+      const site = env.RADAR_PUBLIC_URL;
+      if (!key || !isValidIndexNowKey(key)) {
+        console.error('RADAR_INDEXNOW_KEY не задан или неверного формата (8–128 символов [A-Za-z0-9-]).');
+        process.exitCode = 1;
+        return;
+      }
+      if (!site) {
+        console.error('RADAR_PUBLIC_URL не задан: IndexNow проверяет ключ на хосте каждой ссылки.');
+        process.exitCode = 1;
+        return;
+      }
+      const hours = Math.max(1, Number(options.hours) || 24);
+      const limit = Math.min(INDEXNOW_MAX_URLS, Math.max(1, Number(options.limit) || 5000));
+      const since = new Date(Date.now() - hours * 3600_000).toISOString();
+      await withRuntime(async (runtime) => {
+        const leads = await runtime.store.listLeads({ createdAfter: since, limit, sort: 'new' });
+        const base = site.replace(/\/$/, '');
+        const urls = leads.map((lead) => `${base}/leads/${lead.id}`);
+        console.log(`Лидов за ${hours} ч: ${leads.length}, URL к отправке: ${urls.length}.`);
+        if (!urls.length) return;
+        if (!options.apply) {
+          console.log('Пробный прогон. Первые 5:');
+          for (const url of urls.slice(0, 5)) console.log(`  ${url}`);
+          console.log('Добавьте --apply, чтобы отправить.');
+          return;
+        }
+        const result = await submitIndexNow({
+          siteUrl: base,
+          key,
+          urls,
+          proxyUrl: env.RADAR_PROXY_URL,
+        });
+        if (result.ok) {
+          console.log(`Отправлено ${result.submitted} URL, HTTP ${result.status}.`);
+        } else {
+          console.error(`IndexNow отказал: HTTP ${result.status}${result.error ? ` (${result.error})` : ''}.`);
+          process.exitCode = 1;
+        }
+      });
+    });
+
+  program
+
     .description('Initialize database and show next steps')
     .action(async () => {
       const env = loadEnv();
