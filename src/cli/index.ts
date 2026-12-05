@@ -17,7 +17,8 @@ import { detectSilentDrops } from '../core/source-health.ts';
 import { auditSourceRobots, robotsMarkdown } from '../pipeline/robots-audit.ts';
 import { PollRunner } from '../pipeline/runner.ts';
 import { filterJobspyLeads, jobspyCsv, parseExportSince, siteSlugFor } from '../core/jobspy.ts';
-import { createRuntime, type Runtime } from '../runtime.ts';
+import { accessPolicyFromEnv, createRuntime, type Runtime } from '../runtime.ts';
+import { delayMinutes, visibleBefore } from '../core/access.ts';
 import { createApp, startSubscriptionBot, subscriptionDeps, userTelegramDeps } from '../server/app.ts';
 import { pollUserTelegramSources } from '../pipeline/user-telegram.ts';
 import { deliverDueSubscriptions, deliverLeadClosedToSubscriptions } from '../pipeline/subscriptions.ts';
@@ -343,9 +344,22 @@ function buildProgram(): Command {
       }
       const hours = Math.max(1, Number(options.hours) || 24);
       const limit = Math.min(INDEXNOW_MAX_URLS, Math.max(1, Number(options.limit) || 5000));
+      // A hub holds fresh leads behind the guest tier delay: /leads/{id} answers 404 until
+      // the delay passes. Submitting those URLs teaches the crawlers that the site is broken,
+      // so only leads a guest may already open are announced.
+      const policy = accessPolicyFromEnv(env);
+      const visibleBeforeInstant = visibleBefore({ tier: 'guest' }, policy);
       const since = new Date(Date.now() - hours * 3600_000).toISOString();
+      if (visibleBeforeInstant) {
+        console.log(`Гостю лид открывается через ${delayMinutes({ tier: 'guest' }, policy)} мин: отправляю только лиды старше этого среза.`);
+      }
       await withRuntime(async (runtime) => {
-        const leads = await runtime.store.listLeads({ createdAfter: since, limit, sort: 'new' });
+        const leads = await runtime.store.listLeads({
+          createdAfter: since,
+          ...(visibleBeforeInstant ? { createdBefore: visibleBeforeInstant } : {}),
+          limit,
+          sort: 'new',
+        });
         const base = site.replace(/\/$/, '');
         const urls = leads.map((lead) => `${base}/leads/${lead.id}`);
         console.log(`Лидов за ${hours} ч: ${leads.length}, URL к отправке: ${urls.length}.`);
