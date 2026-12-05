@@ -18,10 +18,11 @@ import { parseModelAnswer, runModelExtraction } from '../src/research/model.ts';
 import { modelQuality } from '../src/research/quality.ts';
 import { MIN_MEDIAN, buildReport, dist, monthPeriod } from '../src/research/report.ts';
 import { renderAcademicPaperLatex, renderEmbedPage, renderMethodologyPage, renderReportPage } from '../src/research/pages.ts';
-import { renderReportPageEn } from '../src/research/pages-en.ts';
-import { buildMonthReport, datasetCsv, ensureMonthlySnapshot, resetResearchCache } from '../src/research/service.ts';
+import { findingsEn, renderMethodologyPageEn, renderReportPageEn } from '../src/research/pages-en.ts';
+import { buildMonthReport, datasetCoverageOf, datasetCsv, datasetCutoff, ensureMonthlySnapshot, resetResearchCache } from '../src/research/service.ts';
 import { createApp } from '../src/server/app.ts';
 import { makeTestRuntime } from './helpers.ts';
+import { syntheticRecords } from './fixtures/research-synthetic.ts';
 
 function lead(id: string, overrides: Partial<Lead> = {}): Lead {
   const now = new Date().toISOString();
@@ -262,13 +263,26 @@ describe('report', () => {
     expect(report.findings.some((f) => /Senior .* раза больше, чем Junior/.test(f.text))).toBe(true);
   });
 
-  it('exports derived fields only, holding back the last day', () => {
+  it('exports derived fields only, holding back exactly the newest calendar day', () => {
     const now = new Date('2026-10-28T12:00:00Z');
-    const csv = datasetCsv([record(1, { date: '2026-10-20', skills: ['Go', 'SQL'] }), record(2, { date: '2026-10-28' })], now);
+    const records = [
+      record(1, { date: '2026-10-20', skills: ['Go', 'SQL'] }),
+      record(2, { date: '2026-10-27' }),
+      record(3, { date: '2026-10-28' }),
+    ];
+    const csv = datasetCsv(records, now);
     const lines = csv.trim().split('\n');
     expect(lines[0]).toMatch(/^id,date,type,platform,role/);
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[1]).toContain('Go;SQL');
+    expect(csv).not.toContain('2026-10-28');
+    expect(datasetCutoff(now)).toBe('2026-10-28');
+    expect(datasetCoverageOf(records, now)).toEqual({
+      asOf: now.toISOString(),
+      cutoff: '2026-10-28',
+      rows: 2,
+      posts: 3,
+    });
   });
 });
 
@@ -1037,3 +1051,56 @@ describe('research v0.79.0 native UI & paper.tex', () => {
   });
 });
 
+
+describe('research locale parity', () => {
+  it('quotes the same key figures in Russian and English', () => {
+    const report = buildReport(syntheticRecords(7), monthPeriod('2026-10'), 'month');
+    const ru = report.findings;
+    const en = findingsEn(report);
+    // Both locales are written from the same report; neither may drop a finding.
+    expect(en).toHaveLength(ru.length);
+
+    const digits = (s: string): string => s.replace(/\D/g, '');
+    const ruGrade = ru.find((f) => /Senior/.test(f.text));
+    const enGrade = en.find((f) => /Senior/.test(f.text));
+    expect(ruGrade).toBeDefined();
+    expect(enGrade).toBeDefined();
+    expect(digits(enGrade!.text)).toBe(digits(ruGrade!.text));
+
+    // Matched-gap quotes must not call the stratified weight a sample of vacancies.
+    const matched = en.filter((f) => /same role and seniority/.test(f.text));
+    expect(matched.length).toBeGreaterThan(0);
+    for (const finding of matched) {
+      expect(finding.quote).toContain('effective matched observations');
+      expect(finding.quote).not.toContain('vacancies).');
+    }
+    for (const finding of ru.filter((f) => /при той же роли и уровне/.test(f.text))) {
+      expect(finding.quote).toContain('эффективная сопоставленная выборка');
+      expect(finding.quote).not.toMatch(/\(выборка: \d/);
+    }
+
+    const html = renderReportPageEn({ report, baseUrl: 'https://openradar.fun', version: '0.90.8', snapshots: [] });
+    expect(html).not.toContain('Инженерия и производство');
+    expect(html).not.toContain('Бухгалтерия и финансы');
+    expect(html).not.toContain('Monotonic wage returns');
+    expect(html).toContain('Pay differences across seniority grades');
+    expect(html).not.toContain('Номинальный разрыв');
+    expect(html).toContain('Nominal gap');
+
+    const methodology = renderMethodologyPageEn({ baseUrl: 'https://openradar.fun', version: '0.90.8' });
+    expect(methodology).toContain('Role, seniority and skill classification');
+    expect(methodology).toContain('Freelance orders and AI task transformation');
+    expect(methodology).toContain('Data limitations');
+    expect(methodology).toContain('85% benchmark agreement');
+    expect(methodology).toContain('₽300 – ₽20,000,000');
+
+    const sensitivity = report.jobs.payBoundSensitivity;
+    expect(sensitivity).toBeDefined();
+    expect(sensitivity!.lower).toBeLessThanOrEqual(sensitivity!.stated);
+    expect(sensitivity!.stated).toBeLessThanOrEqual(sensitivity!.upper);
+    expect(sensitivity!.byForm.map((f) => f.form)).toEqual(['range', 'from', 'to', 'single']);
+    expect(html).toContain('Sensitivity to pay bounds');
+    const ruHtml = renderReportPage({ report, baseUrl: 'https://openradar.fun', version: '0.90.8', snapshots: [] });
+    expect(ruHtml).toContain('Чувствительность к способу указания суммы');
+  });
+});

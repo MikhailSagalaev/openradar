@@ -55,7 +55,7 @@ export function lineChart(points: IndexPoint[], label: string, lang: 'ru' | 'en'
     }
   });
   if (run.length > 1) segments.push(run.join(' '));
-  const path = segments
+  const paths = segments
     .map((pts) => `<polyline fill="none" stroke="var(--emerald)" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`)
     .join('');
 
@@ -78,7 +78,7 @@ export function lineChart(points: IndexPoint[], label: string, lang: 'ru' | 'en'
 
   return `<figure class="rs-chart" style="margin:12px 0 0">
 <svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${escapeHtml(label)}" style="color:var(--ink);max-width:100%">
-  ${bars}${baseLine}<polyline fill="none" stroke="var(--emerald)" stroke-width="2.5" stroke-linejoin="round" points="${path}"/>${lastDot}${ticks}
+  ${bars}${baseLine}${paths}${lastDot}${ticks}
 </svg>
 <figcaption class="rs-legend">${useIndex
     ? (en
@@ -259,6 +259,8 @@ export function renderIndexPage(options: { index: OpenradarIndex; baseUrl: strin
 
 <div class="rs-kpis">${headline(jobs, 'Вакансии (РФ)')}${itJobs?.latest?.index !== undefined ? headline(itJobs, 'IT-вакансии (РФ)') : ''}${headline(gigs, 'Заказы (РФ)')}${index.intl?.jobs.latest?.index !== undefined ? headline(index.intl.jobs, 'Вакансии (Global)') : ''}${index.intl?.gigs.latest?.index !== undefined ? headline(index.intl.gigs, 'Заказы (Global)') : ''}</div>
 <p class="small muted">${escapeHtml(baseNote)}</p>
+<p class="small muted">${index.meta ? `Панель v${index.meta.panelVersion}, база v${index.meta.baseVersion}; пропущенных дней: ${index.meta.gapDays.length}. ` : ''}Диапазоны вокруг скользящего среднего — приблизительные 95% интервалы из посеянной ресемплинг-процедуры; календарные эффекты помечаются, но не убираются.</p>
+${index.meta?.calendarDays.length ? `<p class="small muted">В ряду отмечены календарные периоды: ${escapeHtml(index.meta.calendarDays.map((d) => `${d.day} — ${d.label}`).slice(-6).join('; '))}.</p>` : ''}
 ${quote ? `<p class="small">${escapeHtml(quote)} <button type="button" class="rs-quote" data-quote="${escapeHtml(quote)}">Скопировать цитату</button></p>` : ''}
 
 <section class="rs-section">
@@ -295,6 +297,7 @@ ${renderIntlIndexSection(index.intl, 'ru')}
     <li><b>7-дневное сглаживание и защита от залповых выгрузок:</b> значение дня — скользящее среднее за 7 суток (<code>MA<sub>7</sub></code>), убирающее провалы выходных дней. Разовые технические всплески при первичном подключении ленты до базового периода (<code>&gt; 2,5 × медианы</code>) виндзоризуются при расчёте скользящего среднего, чтобы не создавать ложного падения через 7 дней.</li>
     <li><b>Честная сезонность:</b> индекс не очищается от календарных праздников, майских и новогодних каникул — сезонные спады и волны найма видны как есть.</li>
     <li><b>Окно догрузки (2 суток):</b> последние два завершённых дня пересчитываются при каждом прогоне, так как часть публикаций попадает в RSS и слепки с задержкой.</li>
+    <li><b>Неопределённость и версии:</b> интервалы MA<sub>7</sub> получаются посеянным ресемплингом суточных счётчиков; версии панели и базы, пропуски и календарные метки публикуются в <code>index.json</code> и расширенном CSV.</li>
   </ul>
   <p>Подробная математическая спецификация — в <a href="/research/methodology#index">методике</a>. Данные открыты по лицензии CC BY 4.0. Ссылка для цитирования: openradar, «Индекс openradar». ${escapeHtml(baseUrl)}/research/index</p>
 </section>

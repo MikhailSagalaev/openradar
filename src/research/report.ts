@@ -4,6 +4,10 @@
  * behind it (MIN_MEDIAN); quartiles need more (MIN_QUARTILES).
  */
 import { GRADE_LABELS, GRADE_ORDER, OTHER_ROLE, ROLES, RUB_PER, roleDef, type ResearchRecord } from './derive.ts';
+import { employerCounts } from './employer.ts';
+import { pppVintageOf, type PppVintage } from './ppp.ts';
+import { mulberry32, stratifiedGap, type StratifiedCell } from './uncertainty.ts';
+import { roleErrorRateOf, type ResearchValidation } from './validation.ts';
 import {
   chiSquareSf,
   cliffsDeltaMagnitude,
@@ -157,6 +161,10 @@ export interface MarketEconometrics {
     rawMedian: number;
     ipwMedian: number;
     biasPct: number;
+    /** Covariates used in the disclosure model, not just the grade. */
+    features: string[];
+    /** Grade-only comparison, kept so the effect of the wider model is visible. */
+    gradeOnlyMedian?: number;
   };
 }
 
@@ -283,6 +291,8 @@ export interface CrossMarketGradeRow {
   intlMedianUsdYr: number;
   nominalGapRatio: number;
   pppParityPct: number;
+  /** 95% interval propagated from the published medians' order-statistic intervals. */
+  parityInterval?: { ciLow: number; ciHigh: number };
 }
 
 export interface CrossMarketRoleRow {
@@ -294,6 +304,7 @@ export interface CrossMarketRoleRow {
   intlMedianUsdYr: number;
   nominalGapRatio: number;
   pppParityPct: number;
+  parityInterval?: { ciLow: number; ciHigh: number };
 }
 
 export interface CrossMarketMetricRow {
@@ -307,6 +318,8 @@ export interface CrossMarketMetricRow {
 export interface CrossMarketComparison {
   usdRate: number;
   pppFactor: number;
+  /** Versioned source and vintage of the factor, so a published figure can be reproduced. */
+  pppVintage: PppVintage;
   byGrade: CrossMarketGradeRow[];
   byRole: CrossMarketRoleRow[];
   structuralMetrics: CrossMarketMetricRow[];
@@ -401,8 +414,70 @@ export interface RoleDetail {
 /** A difference in pay between posts of the same role and grade. */
 export interface Adjusted {
   pct: number;
-  /** Matched posts behind it. */
+  /** Effective matched weight: Σ min(group sizes) over role × grade cells, not distinct posts. */
   n: number;
+  /** 95% percentile interval from cell-wise bootstrap resampling. */
+  ciLow?: number;
+  ciHigh?: number;
+}
+
+/** Coverage of the open CSV that is derived from the very same records as the report. */
+export interface DatasetCoverage {
+  asOf: string;
+  /** Exclusive upper bound: posts dated on or after this day are withheld. */
+  cutoff: string;
+  rows: number;
+  posts: number;
+}
+
+/** How much the headline median moves if one-sided pay bounds are read differently. */
+export interface PayBoundSensitivity {
+  /** Current rule: range midpoint, one boundary as the stated amount. */
+  stated: number;
+  /** Every full range read at its lower bound. */
+  lower: number;
+  /** Every full range read at its upper bound. */
+  upper: number;
+  spreadPct: number;
+  byForm: Array<{ form: 'range' | 'from' | 'to' | 'single'; n: number; median?: number }>;
+}
+
+/** How much the headline figures move when the holdout's role error rate is injected. */
+export interface ClassificationSensitivity {
+  source: string;
+  errorRate: number;
+  draws: number;
+  /** Median of paid vacancies: the published value and its Monte Carlo range. */
+  median: { stated: number; low: number; high: number };
+  /** Adjusted Moscow gap under the same draws, when it can be estimated. */
+  adjusted?: { stated: number; low?: number; high?: number };
+}
+
+/** Per-role sample thresholds instead of one global cutoff for every specialization. */
+export interface RoleCoverageRow {
+  role: string;
+  label: string;
+  n: number;
+  withPay: number;
+  /** What the report is allowed to publish for this role. */
+  status: 'none' | 'low' | 'median' | 'quartiles' | 'reliable';
+}
+
+/** Where the paid posts came from: a platform effect is not a market-wide effect. */
+export interface SourceCompositionRow {
+  platform: string;
+  n: number;
+  withPay: number;
+  sharePct: number;
+  median?: number;
+}
+
+/** Explicit pay units; a project budget must not silently join a monthly salary. */
+export interface PayBasisRow {
+  basis: string;
+  n: number;
+  sharePct: number;
+  median?: number;
 }
 
 export interface Report {
@@ -435,6 +510,15 @@ export interface Report {
     it?: Dist;
     /** How the sums were written, and the median of full ranges alone. */
     bounds?: { range: number; from: number; to: number; single: number; rangeMedian?: number; medianSpreadPct?: number };
+    payBoundSensitivity?: PayBoundSensitivity;
+    /** Bounds on how much the holdout's classification errors can move the headline. */
+    classificationSensitivity?: ClassificationSensitivity;
+    /** Per-role disclosure and sample thresholds. */
+    coverage?: RoleCoverageRow[];
+    /** Platform mix behind the paid posts. */
+    sourceComposition?: SourceCompositionRow[];
+    /** Monthly salary, hourly rate or project budget. */
+    payBasis?: PayBasisRow[];
     byPlatform?: Slice[];
     intl: Dist;
     intlByRole?: Slice[];
@@ -472,6 +556,10 @@ export interface Report {
   findings: Finding[];
   /** Roubles per unit at the end of the period (Bank of Russia). */
   fx?: Record<string, number>;
+  /** Coverage of the public CSV built from the same records as this report. */
+  dataset?: DatasetCoverage;
+  /** Independent human-labelled holdout, when one has been published on the server. */
+  validation?: ResearchValidation;
   cartaCapital?: CartaCapitalRow[];
   taskTransformation?: {
     routine: TaskTransformationItem[];
@@ -545,7 +633,7 @@ export function dist(values: number[], minMedian: number = MIN_MEDIAN): Dist {
  * with both groups gives a ratio of medians; cells weigh by their smaller group.
  */
 function adjustedGap(paid: ResearchRecord[], inGroup: (r: ResearchRecord) => boolean): Adjusted | undefined {
-  const cells = new Map<string, { yes: number[]; no: number[] }>();
+  const cells = new Map<string, StratifiedCell>();
   for (const r of paid) {
     if (r.role === OTHER_ROLE.slug || !r.grade || !r.pay || r.pay <= 0 || !Number.isFinite(r.pay)) continue;
     const key = `${r.role}|${r.grade}`;
@@ -553,37 +641,19 @@ function adjustedGap(paid: ResearchRecord[], inGroup: (r: ResearchRecord) => boo
     (inGroup(r) ? cell.yes : cell.no).push(r.pay);
     cells.set(key, cell);
   }
-  const median = (values: number[]): number => quantile([...values].sort((a, b) => a - b), 0.5);
-  let weight = 0;
-  let sum = 0;
-  for (const { yes, no } of cells.values()) {
-    if (yes.length < 3 || no.length < 3) continue;
-    const w = Math.min(yes.length, no.length);
-    weight += w;
-    sum += w * Math.log(median(yes) / median(no));
-  }
-  return weight >= MIN_ADJUSTED ? { pct: Math.round((Math.exp(sum / weight) - 1) * 100), n: weight } : undefined;
+  return stratifiedGap([...cells.values()], MIN_ADJUSTED);
 }
 
 /** Role-stratified fallback when role×grade cells are too sparse, preventing Simpson's paradox across IT vs retail sales. */
 function adjustedRoleGap(paid: ResearchRecord[], inGroup: (r: ResearchRecord) => boolean): Adjusted | undefined {
-  const cells = new Map<string, { yes: number[]; no: number[] }>();
+  const cells = new Map<string, StratifiedCell>();
   for (const r of paid) {
     if (r.role === OTHER_ROLE.slug || !r.pay || r.pay <= 0 || !Number.isFinite(r.pay)) continue;
     const cell = cells.get(r.role) ?? { yes: [], no: [] };
     (inGroup(r) ? cell.yes : cell.no).push(r.pay);
     cells.set(r.role, cell);
   }
-  const median = (values: number[]): number => quantile([...values].sort((a, b) => a - b), 0.5);
-  let weight = 0;
-  let sum = 0;
-  for (const { yes, no } of cells.values()) {
-    if (yes.length < 3 || no.length < 3) continue;
-    const w = Math.min(yes.length, no.length);
-    weight += w;
-    sum += w * Math.log(median(yes) / median(no));
-  }
-  return weight >= 8 ? { pct: Math.round((Math.exp(sum / weight) - 1) * 100), n: weight } : undefined;
+  return stratifiedGap([...cells.values()], 8);
 }
 
 /** Orders with a budget by direction: both shares come from the same posts in the same unit. */
@@ -1032,6 +1102,120 @@ function medianSpreadPctOf(records: ResearchRecord[]): number | undefined {
   return Math.round(quantile(spreads, 0.5));
 }
 
+/**
+ * Sensitivity of the headline median to the way a range was written. For a full range we
+ * compare its lower and upper bound; a one-sided figure cannot be moved beyond what was
+ * published, so it stays where it is in both scenarios.
+ */
+function payBoundSensitivityOf(ruJobs: ResearchRecord[]): PayBoundSensitivity | undefined {
+  const paid = ruJobs.filter((r) => r.pay !== undefined && Number.isFinite(r.pay));
+  const stated = dist(paid.map((r) => r.pay!)).median;
+  if (stated === undefined) return undefined;
+  const lower = dist(paid.map((r) => r.payMin ?? r.pay!)).median ?? stated;
+  const upper = dist(paid.map((r) => r.payMax ?? r.pay!)).median ?? stated;
+  const forms: Array<{ form: PayBoundSensitivity['byForm'][number]['form']; rows: ResearchRecord[] }> = [
+    { form: 'range', rows: paid.filter((r) => r.payMin !== undefined && r.payMax !== undefined && r.payMin !== r.payMax) },
+    { form: 'from', rows: paid.filter((r) => r.payMin !== undefined && r.payMax === undefined) },
+    { form: 'to', rows: paid.filter((r) => r.payMax !== undefined && r.payMin === undefined) },
+    { form: 'single', rows: paid.filter((r) => r.payMin !== undefined && r.payMax === r.payMin) },
+  ];
+  return {
+    stated, lower, upper,
+    spreadPct: stated ? Math.round(((upper - lower) / stated) * 100) : 0,
+    byForm: forms.map(({ form, rows }) => ({ form, n: rows.length, median: dist(rows.map((r) => r.pay!)).median })),
+  };
+}
+
+/** Inject the holdout's role error rate into the paid posts and re-read the headline figures. */
+function classificationSensitivityOf(ruJobs: ResearchRecord[], validation: ResearchValidation | undefined): ClassificationSensitivity | undefined {
+  const errorRate = roleErrorRateOf(validation);
+  if (!validation || errorRate === undefined || errorRate <= 0) return undefined;
+  const paid = ruJobs.filter((r) => r.pay !== undefined && Number.isFinite(r.pay));
+  const stated = dist(paid.map((r) => r.pay!)).median;
+  if (stated === undefined) return undefined;
+  const moscowPool = ruJobs.filter((r) => r.region === 'Москва' || r.region === 'Другие города');
+  const statedGap = adjustedGap(moscowPool, (r) => r.region === 'Москва');
+  const roles = [...new Set(paid.map((r) => r.role).filter((r) => r !== OTHER_ROLE.slug))];
+  if (!roles.length) return undefined;
+  const rng = mulberry32(0x636c6173);
+  const draws = 200;
+  const medians: number[] = [];
+  const gaps: number[] = [];
+  for (let d = 0; d < draws; d++) {
+    const perturb = (rows: ResearchRecord[]): ResearchRecord[] =>
+      rows.map((r) => {
+        if (rng() >= errorRate) return r;
+        const role = roles[Math.floor(rng() * roles.length)]!;
+        const grade = GRADE_ORDER[Math.floor(rng() * GRADE_ORDER.length)]!;
+        return { ...r, role, grade };
+      });
+    const median = dist(perturb(paid).map((r) => r.pay!)).median;
+    if (median !== undefined) medians.push(median);
+    const gap = adjustedGap(perturb(moscowPool), (r) => r.region === 'Москва');
+    if (gap) gaps.push(gap.pct);
+  }
+  const band = (values: number[]): { low: number; high: number } | undefined => {
+    if (values.length < 20) return undefined;
+    const sorted = [...values].sort((a, b) => a - b);
+    return {
+      low: sorted[Math.floor(sorted.length * 0.025)]!,
+      high: sorted[Math.floor(sorted.length * 0.975)]!,
+    };
+  };
+  const medianBand = band(medians);
+  if (!medianBand) return undefined;
+  return {
+    source: validation.source,
+    errorRate: Math.round(errorRate * 1000) / 1000,
+    draws: medians.length,
+    median: { stated, ...medianBand },
+    ...(statedGap && band(gaps) ? { adjusted: { stated: statedGap.pct, ...band(gaps) } } : {}),
+  };
+}
+
+/** Per-role disclosure thresholds: a rare role is marked, not silently dropped. */
+function roleCoverageOf(jobs: ResearchRecord[], paid: (r: ResearchRecord) => boolean): RoleCoverageRow[] {
+  const groups = groupBy(jobs, (r) => (r.role === OTHER_ROLE.slug ? undefined : r.role));
+  return [...groups.entries()]
+    .map(([role, rows]) => {
+      const withPay = rows.filter(paid).length;
+      const status: RoleCoverageRow['status'] =
+        withPay >= RELIABLE ? 'reliable' : withPay >= MIN_QUARTILES ? 'quartiles' : withPay >= MIN_MEDIAN ? 'median' : withPay > 0 ? 'low' : 'none';
+      return { role, label: roleDef(role)?.label ?? role, n: rows.length, withPay, status };
+    })
+    .sort((a, b) => b.withPay - a.withPay || a.role.localeCompare(b.role));
+}
+
+/** Platform mix of the paid posts: the median can move with the source, not the market. */
+function sourceCompositionOf(paidRows: ResearchRecord[]): SourceCompositionRow[] {
+  const total = paidRows.length;
+  return [...groupBy(paidRows, (r) => r.platform).entries()]
+    .map(([platform, rows]) => ({
+      platform,
+      n: rows.length,
+      withPay: rows.filter((r) => r.pay !== undefined).length,
+      sharePct: share(rows.length, total),
+      median: dist(rows.map((r) => r.pay!)).median,
+    }))
+    .sort((a, b) => b.n - a.n || a.platform.localeCompare(b.platform));
+}
+
+/** Units behind the paid posts, so a project budget cannot be read as a monthly salary. */
+function payBasisOf(records: ResearchRecord[], paid: (r: ResearchRecord) => boolean): PayBasisRow[] {
+  const rows = records.filter(paid);
+  return [...new Set(rows.map((r) => r.payPeriod ?? 'unknown'))]
+    .map((basis) => {
+      const group = rows.filter((r) => (r.payPeriod ?? 'unknown') === basis);
+      return {
+        basis,
+        n: group.length,
+        sharePct: share(group.length, rows.length),
+        median: dist(group.map((r) => r.pay!)).median,
+      };
+    })
+    .sort((a, b) => b.n - a.n || a.basis.localeCompare(b.basis));
+}
+
 function computeGigBrackets(records: ResearchRecord[]): GigBracket[] {
   const defs: Array<{ key: GigBracket['key']; label: string; pred: (pay: number) => boolean }> = [
     { key: 'micro', label: 'До 3 000 ₽ (микрозадачи)', pred: (p) => p < 3_000 },
@@ -1138,18 +1322,68 @@ function computeEconometricSlice(records: ResearchRecord[]): EconometricSlice {
   };
 }
 
+/** Logistic disclosure model over grade, role, platform, geography and remote status. */
+function disclosurePropensity(jobs: ResearchRecord[], paid: (r: ResearchRecord) => boolean): { score: (r: ResearchRecord) => number; features: string[] } | undefined {
+  const fields: Array<[string, (r: ResearchRecord) => string]> = [
+    ['grade', (r) => r.grade ?? 'none'],
+    ['role', (r) => (TECH_ROLES.has(r.role) ? r.role : 'other')],
+    ['platform', (r) => r.platform],
+    ['region', (r) => r.region],
+    ['remote', (r) => (r.remote ? 'remote' : 'office')],
+  ];
+  const counts = new Map<string, number>();
+  for (const r of jobs) {
+    for (const [name, value] of fields) counts.set(`${name}=${value(r)}`, (counts.get(`${name}=${value(r)}`) ?? 0) + 1);
+  }
+  const features = ['intercept', ...[...counts.entries()].filter(([, n]) => n >= 5).map(([key]) => key).sort()];
+  if (features.length < 4 || jobs.length < 30) return undefined;
+  const index = new Map(features.map((key, i) => [key, i]));
+  const X = jobs.map((r) => {
+    const row = new Array<number>(features.length).fill(0);
+    row[0] = 1;
+    for (const [name, value] of fields) {
+      const key = `${name}=${value(r)}`;
+      const i = index.get(key);
+      if (i !== undefined) row[i] = 1;
+    }
+    return row;
+  });
+  const y: number[] = jobs.map((r) => (paid(r) ? 1 : 0));
+  if (y.reduce((a, b) => a + b, 0) < MIN_MEDIAN || y.reduce((a, b) => a + b, 0) >= jobs.length) return undefined;
+  const weights = new Array<number>(features.length).fill(0);
+  const sigmoid = (z: number): number => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+  const rate = 0.25;
+  for (let iter = 0; iter < 300; iter++) {
+    const grad = new Array<number>(features.length).fill(0);
+    for (let i = 0; i < X.length; i++) {
+      const p = sigmoid(X[i]!.reduce((s, v, j) => s + v * weights[j]!, 0));
+      const error = p - y[i]!;
+      for (let j = 0; j < features.length; j++) grad[j]! += error * X[i]![j]!;
+    }
+    for (let j = 0; j < features.length; j++) weights[j]! -= rate * (grad[j]! / X.length + 0.01 * weights[j]!);
+  }
+  return {
+    features: fields.map(([name]) => name),
+    score: (r) => {
+      const row = new Array<number>(features.length).fill(0);
+      row[0] = 1;
+      for (const [name, value] of fields) {
+        const i = index.get(`${name}=${value(r)}`);
+        if (i !== undefined) row[i] = 1;
+      }
+      const p = sigmoid(row.reduce((s, v, j) => s + v * weights[j]!, 0));
+      return Math.max(0.05, Math.min(0.95, p));
+    },
+  };
+}
+
 function computeMarketEconometrics(jobs: ResearchRecord[], ruJobs: ResearchRecord[], paid: (r: ResearchRecord) => boolean): MarketEconometrics {
   const itJobs = jobs.filter((r) => TECH_ROLES.has(r.role));
   const itPaid = ruJobs.filter((r) => TECH_ROLES.has(r.role));
 
-  const empCounts = new Map<string, number>();
-  let totalWithEmp = 0;
-  for (const r of itJobs) {
-    if (!r.company) continue;
-    totalWithEmp++;
-    empCounts.set(r.company, (empCounts.get(r.company) ?? 0) + 1);
-  }
-  const sortedCounts = [...empCounts.values()].sort((a, b) => b - a);
+  const employers = employerCounts(itJobs.map((r) => r.company));
+  const totalWithEmp = employers.reduce((sum, e) => sum + e.n, 0);
+  const sortedCounts = employers.map((e) => e.n);
   let hhi = 0;
   if (totalWithEmp > 0) {
     for (const c of sortedCounts) {
@@ -1183,18 +1417,26 @@ function computeMarketEconometrics(jobs: ResearchRecord[], ruJobs: ResearchRecor
     }
   }
   const gradedItPaid = itPaid.filter((r) => r.grade && probByGrade.has(r.grade));
+  const propensity = disclosurePropensity(itJobs, paid);
   let ipwCorrectedIt: MarketEconometrics["ipwCorrectedIt"] | undefined;
   if (gradedItPaid.length >= MIN_MEDIAN && probByGrade.size >= 2) {
     const rawMed = dist(gradedItPaid.map((r) => r.pay!), 5).median;
-    const ipwMed = weightedMedianOf(
+    const gradeMed = weightedMedianOf(
       gradedItPaid.map((r) => ({ value: r.pay!, weight: 1 / probByGrade.get(r.grade!)! })),
     );
+    const modelPaid = propensity ? itPaid.filter((r) => paid(r)) : gradedItPaid;
+    const modelMed = propensity
+      ? weightedMedianOf(modelPaid.map((r) => ({ value: r.pay!, weight: 1 / propensity.score(r) })))
+      : gradeMed;
+    const ipwMed = modelMed ?? gradeMed;
     if (rawMed && ipwMed) {
       ipwCorrectedIt = {
         n: gradedItPaid.length,
         rawMedian: rawMed,
         ipwMedian: ipwMed,
         biasPct: Math.round(((ipwMed - rawMed) / rawMed) * 1000) / 10,
+        features: propensity?.features ?? ['grade'],
+        ...(gradeMed ? { gradeOnlyMedian: gradeMed } : {}),
       };
     }
   }
@@ -1206,7 +1448,7 @@ function computeMarketEconometrics(jobs: ResearchRecord[], ruJobs: ResearchRecor
       hhi: Math.round(hhi),
       cr5Pct: share(top5, totalWithEmp),
       cr10Pct: share(top10, totalWithEmp),
-      totalEmployers: empCounts.size,
+      totalEmployers: employers.length,
     },
     gradeTransparency,
     ipwCorrectedIt,
@@ -1547,7 +1789,7 @@ function computeScientificAnalysis(jobs: ResearchRecord[], ruJobs: ResearchRecor
   if (kwGrade) {
     hypotheses.push({
       id: "H3",
-      title: "Монотонная отдача от квалификационного грейда (Intern → Lead)",
+      title: "Различия оплаты между грейдами (Intern → Lead; без проверки монотонности)",
       method: "H-критерий Краскела — Уоллиса по грейдам",
       n: kwGrade.n,
       statLabel: `H (df = ${kwGrade.df})`,
@@ -2073,12 +2315,25 @@ function computeCrossMarketComparison(
   intlByGrade: Slice[] | undefined,
   intlByRole: Slice[] | undefined,
   usdRate: number,
+  day: string,
 ): CrossMarketComparison | undefined {
   if (!intlResearch || !ruEcon?.it.p50 || !intlResearch.econometrics.all.p50) return undefined;
   const rate = usdRate > 0 ? usdRate : 80;
-  // IMF / World Bank PPP conversion factor for Russian non-tradable services & consumption basket vs US/WE
-  const pppFactor = 2.55;
+  const pppVintage = pppVintageOf(day);
+  const pppFactor = pppVintage.factor;
   const toUsdYr = (rubMo: number): number => Math.round(((rubMo * 12) / rate) / 100) * 100;
+  /** Propagate the published median intervals instead of inventing a pseudo-sample. */
+  const parityIntervalOf = (ru: Slice, intl: Slice): { ciLow: number; ciHigh: number } | undefined => {
+    const ruLow = ru.pay.ciLow ?? ru.pay.median;
+    const ruHigh = ru.pay.ciHigh ?? ru.pay.median;
+    const intlLow = intl.pay.ciLow ?? intl.pay.median;
+    const intlHigh = intl.pay.ciHigh ?? intl.pay.median;
+    if (!ruLow || !ruHigh || !intlLow || !intlHigh) return undefined;
+    return {
+      ciLow: Math.round(((ruLow * 12 * pppFactor) / rate / intlHigh) * 100),
+      ciHigh: Math.round(((ruHigh * 12 * pppFactor) / rate / intlLow) * 100),
+    };
+  };
 
   const byGrade: CrossMarketGradeRow[] = [];
   for (const g of GRADE_ORDER) {
@@ -2099,6 +2354,7 @@ function computeCrossMarketComparison(
       intlMedianUsdYr,
       nominalGapRatio: Math.round((intlMedianUsdYr / ruMedianUsdYr) * 100) / 100,
       pppParityPct: Math.round((ruPppUsdYr / intlMedianUsdYr) * 100),
+      ...(parityIntervalOf(ruSlice, intlSlice) ? { parityInterval: parityIntervalOf(ruSlice, intlSlice) } : {}),
     });
   }
 
@@ -2121,6 +2377,7 @@ function computeCrossMarketComparison(
       intlMedianUsdYr,
       nominalGapRatio: Math.round((intlMedianUsdYr / ruMedianUsdYr) * 100) / 100,
       pppParityPct: Math.round((ruPppUsdYr / intlMedianUsdYr) * 100),
+      ...(parityIntervalOf(ruSlice, intlSlice) ? { parityInterval: parityIntervalOf(ruSlice, intlSlice) } : {}),
     });
   }
 
@@ -2174,6 +2431,7 @@ function computeCrossMarketComparison(
   return {
     usdRate: rate,
     pppFactor,
+    pppVintage,
     byGrade,
     byRole: byRole.slice(0, 14),
     structuralMetrics,
@@ -2212,6 +2470,7 @@ export function buildReport(
   period: Report['period'],
   kind: Report['kind'],
   now: Date = new Date(),
+  validation?: ResearchValidation,
 ): Report {
   const excluded = records.filter((r) => r.excluded).length;
   records = records.filter((r) => !r.excluded);
@@ -2273,7 +2532,7 @@ export function buildReport(
   const intlByRole = sliceBy(intlScope.filter((r) => r.role !== OTHER_ROLE.slug), (r) => r.role, (k) => roleDef(k)?.label ?? OTHER_ROLE.label, intlPaid).filter((s) => s.pay.median !== undefined);
   const intlByGrade = sliceBy(intlScope.filter((r) => r.role !== OTHER_ROLE.slug), (r) => r.grade, (k) => GRADE_LABELS[k as keyof typeof GRADE_LABELS], intlPaid, GRADE_ORDER).filter((s) => s.pay.median !== undefined);
   const intlResearch = computeIntlMarketResearch(intlScope, intlJobs, usdRate);
-  const crossMarket = computeCrossMarketComparison(ruItByGrade, ruByRole, ruEcon, ruSci, intlResearch, intlByGrade, intlByRole, usdRate);
+  const crossMarket = computeCrossMarketComparison(ruItByGrade, ruByRole, ruEcon, ruSci, intlResearch, intlByGrade, intlByRole, usdRate, period.to);
   const intlGigsPaid = intlGigsScope.filter(projectPaid);
   const itPaidByCity = groupBy(jobs.filter((r) => TECH_ROLES.has(r.role) && ruPaid(r)), (r) => r.city);
 
@@ -2282,6 +2541,7 @@ export function buildReport(
     kind,
     period,
     generatedAt: now.toISOString(),
+    ...(validation ? { validation } : {}),
     totals: {
       posts: records.length,
       jobs: jobs.length,
@@ -2308,6 +2568,11 @@ export function buildReport(
         rangeMedian: dist(twoBounds.map((r) => r.pay!)).median,
         medianSpreadPct: medianSpreadPctOf(twoBounds),
       },
+      payBoundSensitivity: payBoundSensitivityOf(ruJobs),
+      classificationSensitivity: classificationSensitivityOf(ruJobs, validation),
+      coverage: roleCoverageOf(jobs, ruPaid),
+      sourceComposition: sourceCompositionOf(ruJobs),
+      payBasis: payBasisOf(jobs, (r) => r.pay !== undefined && Number.isFinite(r.pay)),
       byPlatform: sliceBy(jobs, (r) => r.platform, (k) => k, ruPaid).filter((slice) => slice.pay.median !== undefined),
       intl: dist(intlJobs.map((r) => r.pay!)),
       intlByRole,
@@ -2396,6 +2661,10 @@ export function findingsOf(report: Report): Finding[] {
   const out: Finding[] = [];
   const when = report.period.phrase;
   const cite = (text: string, n: number): string => `По данным openradar, ${text} ${when} (выборка: ${n} вакансий).`;
+  // A stratified adjustment's `n` is the sum of the smaller side of each role × grade
+  // cell, not the number of distinct vacancies. Quote it honestly.
+  const citeMatched = (text: string, n: number): string =>
+    `По данным openradar, ${text} ${when} (эффективная сопоставленная выборка: ${n} — сумма меньших сторон по ячейкам «роль × грейд»).`;
   const { jobs, gigs } = report;
 
   if (jobs.pay.median !== undefined) {
@@ -2447,7 +2716,7 @@ export function findingsOf(report: Report): Finding[] {
     out.push({
       text: `Удалённую работу допускают ${formatShare(jobs.remote.share)} вакансий. Медиана ${formatRub(jobs.remote.remote.median)} против ${formatRub(jobs.remote.office.median)} в офисе${adjusted ? `, но при той же роли и уровне ${gap(adjusted)}` : ': сравнивать напрямую нельзя, у этих вакансий другой состав'}.`,
       quote: adjusted
-        ? cite(`удалённую работу допускают ${formatShare(jobs.remote.share)} вакансий; при той же роли и уровне ${gap(adjusted)} к офисным`, adjusted.n)
+        ? citeMatched(`удалённую работу допускают ${formatShare(jobs.remote.share)} вакансий; при той же роли и уровне ${gap(adjusted)} к офисным`, adjusted.n)
         : `По данным openradar, удалённую работу допускают ${formatShare(jobs.remote.share)} вакансий ${when} (выборка: ${report.totals.jobs} вакансий).`,
     });
   }
@@ -2456,7 +2725,7 @@ export function findingsOf(report: Report): Finding[] {
     out.push({
       text: `ИИ и нейросети упоминают ${formatShare(jobs.ai.share)} вакансий${adjusted ? `; при той же роли и уровне ${gap(adjusted)} к остальным` : '. Сравнить оплату при той же роли и уровне пока не на чем'}.`,
       quote: adjusted
-        ? cite(`ИИ и нейросети упоминаются в ${formatShare(jobs.ai.share)} вакансий; при той же роли и уровне ${gap(adjusted)} к остальным`, adjusted.n)
+        ? citeMatched(`ИИ и нейросети упоминаются в ${formatShare(jobs.ai.share)} вакансий; при той же роли и уровне ${gap(adjusted)} к остальным`, adjusted.n)
         : `По данным openradar, ИИ и нейросети упоминаются в ${formatShare(jobs.ai.share)} вакансий ${when} (выборка: ${report.totals.jobs} вакансий).`,
     });
   }
@@ -2466,7 +2735,9 @@ export function findingsOf(report: Report): Finding[] {
     const adjusted = jobs.moscowAdjusted;
     out.push({
       text: `В Москве медиана ${formatRub(moscow.median)}, в других городах (кроме Петербурга) — ${formatRub(regions.median)}${adjusted ? `; при той же роли и уровне ${gap(adjusted)}` : ''}.`,
-      quote: cite(`медианная зарплата в московских вакансиях составила ${formatRub(moscow.median)}, в других городах кроме Петербурга — ${formatRub(regions.median)}${adjusted ? `; при той же роли и уровне ${gap(adjusted)}` : ''}`, moscow.n + regions.n),
+      quote: adjusted
+        ? citeMatched(`медианная зарплата в московских вакансиях составила ${formatRub(moscow.median)}, в других городах кроме Петербурга — ${formatRub(regions.median)}; при той же роли и уровне ${gap(adjusted)}`, adjusted.n)
+        : cite(`медианная зарплата в московских вакансиях составила ${formatRub(moscow.median)}, в других городах кроме Петербурга — ${formatRub(regions.median)}`, moscow.n + regions.n),
     });
   }
   if (jobs.bounds && jobs.bounds.range >= RELIABLE && jobs.bounds.medianSpreadPct) {

@@ -1,8 +1,8 @@
 // First: outgoing TLS must use groups every network lets through (see net/tls.ts).
 import '../net/tls.ts';
 import { Command } from 'commander';
-import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Lead, LeadStatus, SourceConfig, SourceKind, SourceRecord } from '../core/types.ts';
@@ -1185,33 +1185,46 @@ function buildProgram(): Command {
     .description('Write a CSV of posts to label by hand, in equal shares by platform and type')
     .option('--n <n>', 'Posts', '300')
     .option('--days <n>', 'Posts of the last N days', '30')
+    .option('--salt <tag>', 'Holdout salt: use a non-empty value for a fresh, unseen sample', '')
     .requiredOption('--out <file>', 'CSV file')
-    .action(async (options: { n: string; days: string; out: string }) => {
+    .action(async (options: { n: string; days: string; out: string; salt: string }) => {
       const { goldCsv, goldSample } = await import('../research/gold.ts');
       await withRuntime(async (runtime) => {
-        const from = new Date(Date.now() - Math.max(1, Number(options.days) || 30) * 86_400_000).toISOString();
-        const leads = (await runtime.store.listLeadsForResearch?.({ from, to: new Date().toISOString(), limit: 100_000 })) ?? [];
-        const sample = goldSample(leads, Math.max(1, Number(options.n) || 300));
+        const to = new Date().toISOString();
+        const from = new Date(Date.parse(to) - Math.max(1, Number(options.days) || 30) * 86_400_000).toISOString();
+        const leads = (await runtime.store.listLeadsForResearch?.({ from, to, limit: 100_000 })) ?? [];
+        const sample = goldSample(leads, Math.max(1, Number(options.n) || 300), options.salt);
         writeFileSync(options.out, goldCsv(sample));
-        console.log(`Записано постов: ${sample.length}. Заполните gold_is_post (1 или 0), gold_role (слаг направления), gold_pay (рубли) и gold_period (month, hour, project).`);
+        writeFileSync(`${options.out}.meta.json`, JSON.stringify({
+          salt: options.salt, from, to, size: sample.length,
+          holdout: Boolean(options.salt), note: options.salt ? 'Fresh holdout: rules were not tuned on this sample.' : 'Tuning sample: do not use to report accuracy.',
+        }, null, 2));
+        console.log(`Записано постов: ${sample.length}${options.salt ? ` (holdout, salt=${options.salt})` : ' (это обучающая выборка, точность по ней завышена)'}. Заполните gold_is_post (1 или 0), gold_role (слаг направления), gold_pay (рубли) и gold_period (month, hour, project).`);
       });
     });
 
   research
     .command('gold <file>')
     .description('Score the rules and the model against a CSV labelled by hand')
-    .action(async (file: string) => {
-      const { parseCsv, scoreGold } = await import('../research/gold.ts');
+    .option('--json', 'Machine-readable scorecard')
+    .action(async (file: string, options: { json?: boolean }) => {
+      const { goldScoreText, parseCsv, scoreGold } = await import('../research/gold.ts');
       const { APPLY_AGREEMENT } = await import('../research/quality.ts');
       const score = scoreGold(parseCsv(readFileSync(file, 'utf8')));
-      const pct = (s: { n: number; right: number }): string => (s.n ? `${Math.round((s.right / s.n) * 100)}% (n = ${s.n})` : 'нет данных');
-      console.log(`Размечено: ${score.n}, не вакансии и не заказы: ${score.notPosts}`);
-      console.log(`Правила: направление ${pct(score.rules.role)}, оплата ${pct(score.rules.pay)}`);
-      console.log(`Модель: направление ${pct(score.model.role)}, оплата ${pct(score.model.pay)}`);
-      const good = (s: { n: number; right: number }): boolean => s.n >= 30 && s.right / s.n >= APPLY_AGREEMENT;
-      console.log(good(score.model.role) && good(score.model.pay)
-        ? `Модель прошла порог ${APPLY_AGREEMENT * 100}%: можно включить RADAR_EXTRACT_APPLY=true.`
-        : `Модель не прошла порог ${APPLY_AGREEMENT * 100}% на 30+ постах: RADAR_EXTRACT_APPLY не включать.`);
+      console.log(options.json ? JSON.stringify(score, null, 2) : goldScoreText(score, APPLY_AGREEMENT));
+    });
+
+  research
+    .command('publish-validation <file>')
+    .description('Publish a labelled holdout as the accuracy artifact shown by /research')
+    .option('--threshold <n>', 'Required accuracy, 0…1', '0.85')
+    .action(async (file: string, options: { threshold: string }) => {
+      const { APPLY_AGREEMENT } = await import('../research/quality.ts');
+      const { saveValidation, validationFromGold } = await import('../research/validation.ts');
+      const validation = validationFromGold(readFileSync(file, 'utf8'), file, new Date(), Number(options.threshold) || APPLY_AGREEMENT);
+      saveValidation(validation);
+      console.log(`Опубликована проверка: ${validation.n} размеченных постов, направление ${validation.accuracy.rulesRole.pct}%, оплата ${validation.accuracy.rulesPay.pct}%, порог ${Math.round(validation.threshold * 100)}% — ${validation.passed ? 'пройден' : 'не пройден'}.`);
+      console.log('Артефакт: data/research-validation.json. Тексты постов в него не попадают.');
     });
 
   research
@@ -1234,6 +1247,23 @@ function buildProgram(): Command {
     });
 
   research
+    .command('freshness')
+    .description('Measure the age of board numbers against the configured freshness gate')
+    .option('--days <n>', 'Window in days', '30')
+    .option('--json', 'Machine-readable diagnostics')
+    .action(async (options: { days: string; json?: boolean }) => {
+      const { freshnessDiagnostics } = await import('../research/index.ts');
+      const { researchRecords } = await import('../research/service.ts');
+      await withRuntime(async (runtime) => {
+        const to = new Date().toISOString();
+        const from = new Date(Date.parse(to) - Math.max(1, Number(options.days) || 30) * 86_400_000).toISOString();
+        const records = await researchRecords(runtime.store, from, to, { useModel: runtime.env.RADAR_EXTRACT_APPLY });
+        const diagnostics = freshnessDiagnostics(records);
+        console.log(options.json ? JSON.stringify(diagnostics, null, 2) : diagnostics.map((d) => `${d.board}: n=${d.n}, Δid p50=${d.p50}, p95=${d.p95}, порог=${d.threshold}, выше порога=${d.overThresholdPct}%`).join('\n') || 'Номеров досок в окне нет.');
+      });
+    });
+
+  research
     .command('snapshot <month>')
     .description('Build and freeze the report for a month, e.g. 2026-10 (replaces a saved one)')
     .action(async (month: string) => {
@@ -1243,6 +1273,34 @@ function buildProgram(): Command {
         const report = await buildMonthReport(runtime.store, month, new Date(), { useModel: runtime.env.RADAR_EXTRACT_APPLY });
         await runtime.store.saveResearchSnapshot?.(month, report);
         console.log(`${report.period.label}: ${report.totals.posts} публикаций, медиана ${report.jobs.pay.median ?? '—'} ₽ (n = ${report.jobs.pay.n})`);
+      });
+    });
+
+  research
+    .command('manifest')
+    .description('Write a checksum manifest of frozen monthly reports for stable citations')
+    .option('--json', 'Print the manifest instead of a short table')
+    .action(async (options: { json?: boolean }) => {
+      await withRuntime(async (runtime) => {
+        const snapshots = (await runtime.store.listResearchSnapshots?.()) ?? [];
+        const entries: Array<{ period: string; url: string; sha256: string; createdAt: string; version?: number }> = [];
+        for (const snapshot of snapshots) {
+          const stored = await runtime.store.getResearchSnapshot?.(snapshot.period);
+          if (!stored) continue;
+          const body = JSON.stringify(stored.report);
+          const report = stored.report as { version?: number };
+          entries.push({
+            period: snapshot.period,
+            url: `/research/${snapshot.period}`,
+            sha256: createHash('sha256').update(body).digest('hex'),
+            createdAt: snapshot.createdAt,
+            ...(report.version ? { version: report.version } : {}),
+          });
+        }
+        const manifest = { generatedAt: new Date().toISOString(), license: 'CC BY 4.0', entries };
+        mkdirSync('data', { recursive: true });
+        writeFileSync('data/research-manifest.json', JSON.stringify(manifest, null, 2));
+        console.log(options.json ? JSON.stringify(manifest, null, 2) : entries.map((e) => `${e.period}  sha256:${e.sha256.slice(0, 16)}…  /research/${e.period}`).join('\n') || 'Замороженных отчётов пока нет.');
       });
     });
 

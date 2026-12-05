@@ -116,7 +116,7 @@ import {
   type SitemapBundle,
 } from './seo.ts';
 import { renderApiCatalog, renderOpenApi } from './openapi.ts';
-import { liveDatasetCsv, liveReport, monthSnapshot } from '../research/service.ts';
+import { liveDataset, liveReport, monthSnapshot } from '../research/service.ts';
 import { renderAcademicPaperLatex, renderEmbedPage, renderMethodologyPage, renderReportPage, renderRolePage } from '../research/pages.ts';
 import { extractPreviewFromHtml, validateSubmissionUrl } from './preview.ts';
 import { renderLogo, LOGO_SVG, LOGO_ASSET_PATH, FAVICON_SVG } from './logo.ts';
@@ -360,8 +360,8 @@ function renderSourceHealthPage(data: {
 <div class="page-head"><div>
   <h1>${ru ? 'Здоровье источников' : 'Source health'}</h1>
   <p class="muted small">${ru
-    ? `Последний прогон, нулевые прогоны и молчание за ${data.hours} ч. День без опроса индекс /research считает нулём — молчащий источник виден здесь, а не только в провале цифры.`
-    : `Last poll, zero runs and silence over ${data.hours} h. The /research index counts a day without a poll as zero — a silent source is visible here, not only as a hole in the number.`}</p>
+    ? `Последний прогон, нулевые прогоны и молчание за ${data.hours} ч. День без сохранённых данных индекс /research пропускает, а не считает нулём — молчащий источник виден здесь, а не только как разрыв в графике.`
+    : `Last poll, zero runs and silence over ${data.hours} h. A day without saved data is skipped by the /research index, not counted as zero — a silent source is visible here, not only as a gap in the chart.`}</p>
 </div></div>
 <section class="profile">
   <table class="profile-table">
@@ -3955,7 +3955,7 @@ export function createApp(runtime: Runtime): Hono {
     return c.json(report, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=300' });
   });
   app.get('/research/dataset.csv', async (c) => {
-    const csv = await liveDatasetCsv(runtime.store, new Date(), { useModel: runtime.env.RADAR_EXTRACT_APPLY });
+    const { csv, coverage } = await liveDataset(runtime.store, new Date(), { useModel: runtime.env.RADAR_EXTRACT_APPLY });
     countResearch(c, runtime, 'dataset.csv');
     c.header('Vary', 'Accept-Encoding');
     return c.body(csv, 200, {
@@ -3963,6 +3963,10 @@ export function createApp(runtime: Runtime): Hono {
       'content-disposition': 'attachment; filename="openradar-dataset.csv"',
       'access-control-allow-origin': '*',
       'cache-control': 'public, max-age=300',
+      'x-dataset-as-of': coverage.asOf,
+      'x-dataset-exclusive-cutoff': coverage.cutoff,
+      'x-dataset-rows': String(coverage.rows),
+      'x-dataset-posts': String(coverage.posts),
     });
   });
   app.get('/research/paper.tex', async (c) => {
