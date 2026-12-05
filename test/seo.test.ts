@@ -231,7 +231,9 @@ describe('SEO catalog pages', () => {
     expect(html).toContain('"name": "Яндекс Лавка"');
     // Leading hashtags are stripped from meta description
     expect(html).not.toMatch(/content="#вакансия/);
-    expect(html).toContain('content="Компания: Яндекс Лавка');
+    // …and so are the source's own labels: the value stays, «Компания:» does not.
+    expect(html).toContain('content="Яндекс Лавка');
+    expect(html).not.toContain('content="Компания:');
   });
 });
 
