@@ -88,6 +88,18 @@ const CHANNEL_CONTENT: RegExp[] = [
 /** Someone is hiring: a post with these is an offer even when a channel adds a promo line under it. */
 const HIRING = /#ищу|#ваканси|нов(?:ая|ые)\s*ваканси|(?:^|[^\p{L}])вакансия\s*:|(?:^|[^\p{L}])(?:ищем|ищу|требу[ею]тся|нуж[её]н|нужна|нужны)\s/iu;
 
+/**
+ * A specialist advertising their own services in a work chat: the tag chats use for it
+ * (`#помогу`, `#резюме`), a first-person introduction, or «ищу работу». The Telegram
+ * participant stream is mostly this — freelancers saying «я монтажёр, пишите», which is
+ * a résumé, not a client's order.
+ */
+const SELF_PROMOTION = /(?:^|\n)\s*#(?:помогу|ищуработуонлайн|резюме|resume|cv)(?![\p{L}\d_])|(?:^|[^\p{L}])(?:меня\s+зовут|мо[её]\s+имя)\s+[А-ЯЁA-Z][а-яёa-z]{2,}|(?:^|[^\p{L}])(?:предлагаю|оказываю|окажу)\s+(?:свои\s+)?(?:услуги|помощь)|(?:^|[^\p{L}])мо[её]\s+портфолио|(?:^|[^\p{L}])(?:ищу|ищем|рассмотрю)\s+(?:[а-яё]+\s+){0,3}(?:работу|подработку|заказы|заказчиков|вакансию|позици[юи]|предложения)/iu;
+
+/** A post that asks for a contractor, overriding SELF_PROMOTION's bio-style opening. */
+const CLIENT_ORDER = /(?:^|[^\p{L}])(?:ищем|ищу|требу[ею]тся|нуж[её]н|нужна|нужны|нанимаем|приглашаем)\s+(?:срочно\s+)?(?:[а-яё]+\s+){0,2}(?:исполнител|подрядчик|специалист|разработчик|дизайнер|монтаж|копирайтер|маркетолог|таргетолог|менеджер|ассистент)|(?:^|[^\p{L}])(?:бюджет|оплата|за\s+проект|за\s+ролик)\s*[:—–-]?\s*[\d$€₽]/iu;
+
+
 /** A title phrased as a question or a lesson is an article, unless the post asks for work. */
 const EDITORIAL_TITLE = /\?\s*$|^(?:как|почему|зачем|что\s+(?:реально|делать|такое)|сколько\s+можно|топ[-\s]\d+)\s/iu;
 
@@ -181,6 +193,10 @@ export function hasWorkOfferSignals(lead: Pick<QualityInput, 'title' | 'text' | 
   if (lead.budget !== undefined) return true;
   const head = `${lead.title}\n${lead.text}`.slice(0, 1500);
   if (SERVICE_OFFER.test(head)) return false;
+  // «Меня зовут Влада, я SMM-специалист» is a résumé; «Ищем монтажёра, 400 р за ролик» is an order
+  // even when the same channel tags both #помогу. The client-order test is specific on purpose:
+  // a bare #ищу tag sits on résumés too, so it must not excuse one.
+  if (SELF_PROMOTION.test(head) && !CLIENT_ORDER.test(head)) return false;
   const vacancySignals = distinctMatches(head, VACANCY_SIGNALS);
   const isPromoOrEditorial = EDITORIAL_TITLE.test(lead.title.trim()) || distinctMatches(head, CHANNEL_CONTENT) > 0;
   if (isPromoOrEditorial) {
