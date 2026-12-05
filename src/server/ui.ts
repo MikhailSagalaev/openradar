@@ -24,6 +24,7 @@ import { ATS_LABELS, ATS_PROVIDERS } from '../sources/ats.ts';
 import { ROLES, roleLabel } from '../research/derive.ts';
 import { DECISION_GRADES } from '../core/decisions.ts';
 import type { LeadSort } from '../core/store.ts';
+import { leadOgImageAlt, leadOgImagePath } from './og-card.ts';
 
 export interface AuthDisplay {
   /** GitHub handle when the session belongs to a registered user. */
@@ -2557,11 +2558,25 @@ export function layout(input: {
   lang?: SupportedLang;
   /** Extra <head> content: canonical, meta description, feed discovery. */
   head?: string;
+  /** Per-page social preview. Defaults to the brand card; lead pages override it. */
+  og?: {
+    title?: string;
+    description?: string;
+    type?: string;
+    url?: string;
+    image?: string;
+    imageAlt?: string;
+  };
   bodyClass?: string;
 }): string {
   const lang = input.lang ?? 'ru';
   const t = getTranslations(lang);
   const ogImagePath = lang === 'en' ? '/og-en.png' : '/og.png';
+  const ogImage = input.og?.image ?? (publicBaseUrl ? `${publicBaseUrl}${ogImagePath}` : undefined);
+  const ogTitle = input.og?.title ?? `${input.title} · openradar`;
+  const ogType = input.og?.type ?? 'website';
+  const ogAlt = input.og?.imageAlt ?? ogTitle;
+  const twitterTitle = input.og?.title ?? input.title;
   const nav = (key: 'leads' | 'sources' | 'extension' | 'research' | 'network' | 'employers', label: string, href: string): string =>
     `<a href="${href}"${input.active === key ? ' class="active"' : ''}>${label}</a>`;
 
@@ -2607,14 +2622,24 @@ export function layout(input: {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(input.title)} · openradar</title>
 <meta property="og:site_name" content="openradar">
-<meta property="og:title" content="${escapeHtml(input.title)} · openradar">
-<meta property="og:type" content="website">
+<meta property="og:title" content="${escapeHtml(ogTitle)}">
+<meta property="og:type" content="${escapeHtml(ogType)}">
+<meta property="og:locale" content="${lang === 'en' ? 'en_US' : 'ru_RU'}">
 ${THEME_HEAD}
-${publicBaseUrl ? `<meta property="og:image" content="${escapeHtml(publicBaseUrl)}${ogImagePath}">
+${ogImage ? `<meta property="og:image" content="${escapeHtml(ogImage)}">
+<meta property="og:image:secure_url" content="${escapeHtml(ogImage)}">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${escapeHtml(ogAlt)}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="${escapeHtml(publicBaseUrl)}${ogImagePath}">` : '<meta name="twitter:card" content="summary">'}
+<meta name="twitter:title" content="${escapeHtml(twitterTitle)}">
+<meta name="twitter:image" content="${escapeHtml(ogImage)}">
+<meta name="twitter:image:alt" content="${escapeHtml(ogAlt)}">` : `<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${escapeHtml(twitterTitle)}">`}
+${input.og?.description ? `<meta property="og:description" content="${escapeHtml(input.og.description)}">
+<meta name="twitter:description" content="${escapeHtml(input.og.description)}">` : ''}
+${input.og?.url ? `<meta property="og:url" content="${escapeHtml(input.og.url)}">` : ''}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/rss+xml" title="${lang === 'en' ? 'openradar — fresh gigs and jobs' : 'openradar — свежие заказы и вакансии'}" href="/feed.rss">
 ${input.head ?? ''}
@@ -3828,6 +3853,9 @@ ${POLL_SCRIPT}
 <meta property="og:description" content="${escapeHtml(metaDesc)}">
 <meta property="og:url" content="${escapeHtml(pageCanonical)}">
 <meta name="twitter:description" content="${escapeHtml(metaDesc)}">
+${publicBaseUrl ? `<script type="application/ld+json">
+${jsonForScript({ '@context': 'https://schema.org', '@type': 'WebPage', url: pageCanonical, primaryImageOfPage: `${publicBaseUrl}${lang === 'en' ? '/og-en.png' : '/og.png'}` })}
+</script>` : ''}
 <link rel="alternate" hreflang="ru" href="${escapeHtml(`${siteUrl}${typeParam}`)}">
 <link rel="alternate" hreflang="en" href="${escapeHtml(`${siteUrl}${typeParam ? `${typeParam}&` : '?'}lang=en`)}">
 <link rel="alternate" hreflang="x-default" href="${escapeHtml(`${siteUrl}${typeParam}`)}">
@@ -4183,6 +4211,10 @@ ${renderSimilarLinks(similar, lang)}`;
     sourceKind: source?.kind,
     atsCompanies: atsCompaniesFromConfig(source?.kind, source?.config),
   }, ttlEnv, access) && !data.expired;
+  const closedCard = !indexable || Boolean(data.expired);
+  const canonical = publicBaseUrl ? `${publicBaseUrl}/leads/${encodeURIComponent(lead.id)}` : undefined;
+  const imageUrl = publicBaseUrl ? `${publicBaseUrl}${leadOgImagePath(lead, lang, closedCard)}` : undefined;
+  const ogDescription = leadOgImageAlt(lead, lang);
   const posting = indexable
     ? buildJobPosting(lead, {
       env: ttlEnv,
@@ -4201,17 +4233,15 @@ ${renderSimilarLinks(similar, lang)}`;
       title: leadTitle(lead) || lead.title,
     })
     : undefined;
+  if (posting && imageUrl) (posting as Record<string, unknown>).image = imageUrl;
   const headExtra = `
 <meta name="description" content="${escapeHtml(cleanText)}">
-${publicBaseUrl ? `<link rel="canonical" href="${escapeHtml(publicBaseUrl)}/leads/${escapeHtml(lead.id)}">` : ''}
+${canonical ? `<link rel="canonical" href="${escapeHtml(canonical)}">` : ''}
 ${indexable ? '' : '<meta name="robots" content="noindex">'}
-<meta property="og:title" content="${escapeHtml(leadTitle(lead))} · openradar">
-<meta property="og:description" content="${escapeHtml(cleanText)}">
-<meta property="og:type" content="article">
-${publicBaseUrl ? `<meta property="og:url" content="${escapeHtml(publicBaseUrl)}/leads/${escapeHtml(lead.id)}">` : ''}
-<meta name="twitter:title" content="${escapeHtml(leadTitle(lead))}">
-<meta name="twitter:description" content="${escapeHtml(cleanText)}">
-${posting ? `<script type="application/ld+json">\n${jsonForScript(posting)}\n</script>` : ''}${demand ? `<script type="application/ld+json">\n${jsonForScript(demand)}\n</script>` : ''}`;
+${posting ? `<script type="application/ld+json">\n${jsonForScript(posting)}\n</script>` : ''}${demand ? `<script type="application/ld+json">\n${jsonForScript(demand)}\n</script>` : ''}
+${canonical && imageUrl ? `<script type="application/ld+json">
+${jsonForScript({ '@context': 'https://schema.org', '@type': 'WebPage', url: canonical, primaryImageOfPage: imageUrl })}
+</script>` : ''}`;
 
   return layout({
     title: indexable ? leadSeoTitle(lead) : leadTitle(lead),
@@ -4222,6 +4252,13 @@ ${posting ? `<script type="application/ld+json">\n${jsonForScript(posting)}\n</s
     script: copyScript,
     auth: data.auth,
     lang,
+    og: {
+      description: ogDescription,
+      type: 'article',
+      url: canonical,
+      image: imageUrl,
+      imageAlt: ogDescription,
+    },
   });
 }
 

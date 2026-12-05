@@ -828,7 +828,7 @@ describe('http server', () => {
 
     const lead = await (await app.request('/leads/l10', auth)).text();
     expect(lead).toContain('class="similar"');
-    expect(lead).toContain('<meta property="og:image" content="https://hub.example/og.png">');
+    expect(lead).toMatch(/<meta property="og:image" content="https:\/\/hub\.example\/og\/leads\/l10\.png\?v=[a-f0-9]{8}">/);
     expect(lead).toContain('<meta property="og:url" content="https://hub.example/leads/l10">');
     expect(lead).toContain('<link rel="canonical" href="https://hub.example/leads/l10">');
 

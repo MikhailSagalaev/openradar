@@ -32,6 +32,8 @@ COPY bin ./bin
 COPY README.md LICENSE ./
 COPY assets/og.png ./assets/og.png
 COPY assets/og-en.png ./assets/og-en.png
+COPY assets/og-video.mp4 ./assets/og-video.mp4
+COPY assets/fonts ./assets/fonts
 COPY docs/stories.json ./docs/stories.json
 COPY --from=build /app/extension.zip ./extension.zip
 COPY extension ./extension

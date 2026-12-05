@@ -7,7 +7,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { escapeHtml, stripInvisible } from '../core/text.ts';
+import { escapeHtml, jsonForScript, stripInvisible } from '../core/text.ts';
 import { emitLeadDeleted } from '../core/events.ts';
 import { renderRssFeed } from './feed.ts';
 import type { ParticipantRecord, UserRecord } from '../core/store.ts';
@@ -122,6 +122,7 @@ import { liveDataset, liveReport, monthSnapshot } from '../research/service.ts';
 import { renderAcademicPaperLatex, renderEmbedPage, renderMethodologyPage, renderReportPage, renderRolePage } from '../research/pages.ts';
 import { extractPreviewFromHtml, validateSubmissionUrl } from './preview.ts';
 import { renderLogo, LOGO_SVG, LOGO_ASSET_PATH, FAVICON_SVG } from './logo.ts';
+import { renderLeadOgPng } from './og-card.ts';
 
 /** The market estimate looks at the last 90 days of priced leads. */
 const MARKET_WINDOW_MS = 90 * 24 * 3600 * 1000;
@@ -1293,6 +1294,117 @@ export function createApp(runtime: Runtime): Hono {
   app.get('/og-en.png', (c) => {
     if (!ogImageEn) return c.notFound();
     return new Response(ogImageEn, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+  });
+
+  // A card per lead: only public fields reach the image, and the URL is versioned
+  // so a changed title or salary forces crawlers to fetch a fresh PNG.
+  app.get('/og/leads/:file', async (c) => {
+    const file = c.req.param('file') ?? '';
+    if (!file.endsWith('.png')) return c.notFound();
+    const id = decodeURIComponent(file.slice(0, -4));
+    const lead = await runtime.store.getLead(id);
+    if (!lead) return c.notFound();
+    const guest: Viewer = { tier: 'guest' };
+    if (!viewerCanSeeLead(guest, lead, runtime.access)) return c.notFound();
+    const source = await runtime.store.getSource(lead.sourceId);
+    const indexable = isIndexable({
+      ...lead,
+      sourceKind: source?.kind,
+      atsCompanies: atsCompaniesFromConfig(source?.kind, source?.config),
+    }, runtime.env, runtime.access) && !isExpired(lead, runtime.env);
+    try {
+      const png = await renderLeadOgPng(lead, resolveLang(c), !indexable);
+      return new Response(Uint8Array.from(png), {
+        headers: {
+          'content-type': 'image/png',
+          'content-length': String(png.length),
+          'cache-control': 'public, max-age=31536000, immutable',
+        },
+      });
+    } catch (error) {
+      runtime.logger.warn('failed to render lead OG image', error);
+      return c.notFound();
+    }
+  });
+
+  // One branded, muted clip for pages that want animated previews (iMessage, Discord).
+  // Every other client falls back to the static og:image emitted by layout().
+  const ogVideo = (() => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), 'assets/og-video.mp4'));
+    } catch {
+      return undefined;
+    }
+  })();
+  app.get('/og-video.mp4', (c) => {
+    if (!ogVideo) return c.notFound();
+    const total = ogVideo.length;
+    const headers: Record<string, string> = {
+      'content-type': 'video/mp4',
+      'accept-ranges': 'bytes',
+      'cache-control': 'public, max-age=86400',
+    };
+    const range = c.req.header('range');
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!match) {
+        headers['content-range'] = `bytes */${total}`;
+        return new Response(null, { status: 416, headers });
+      }
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Number(match[2]) : total - 1;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || start >= total) {
+        headers['content-range'] = `bytes */${total}`;
+        return new Response(null, { status: 416, headers });
+      }
+      const last = Math.min(end, total - 1);
+      headers['content-range'] = `bytes ${start}-${last}/${total}`;
+      headers['content-length'] = String(last - start + 1);
+      return new Response(ogVideo.subarray(start, last + 1), { status: 206, headers });
+    }
+    headers['content-length'] = String(total);
+    return new Response(ogVideo, { headers });
+  });
+
+  app.get('/video', (c) => {
+    const lang = resolveLang(c);
+    const base = publicBaseUrl(c, runtime);
+    const url = `${base}/og-video.mp4`;
+    const image = `${base}${lang === 'en' ? '/og-en.png' : '/og.png'}`;
+    const title = lang === 'en' ? 'Video preview' : 'Видео-превью';
+    const description = lang === 'en'
+      ? 'A short animated openradar card for link previews in apps that support og:video.'
+      : 'Короткая анимированная карточка openradar для превью ссылок в приложениях с поддержкой og:video.';
+    const html = layout({
+      title,
+      version: VERSION,
+      lang,
+      body: `<main id="main" class="wrap"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p><video src="/og-video.mp4" width="1200" height="630" autoplay muted loop playsinline preload="metadata" controls></video></main>`,
+      head: `<link rel="canonical" href="${escapeHtml(`${base}/video`)}">
+<meta name="description" content="${escapeHtml(description)}">
+<meta property="og:description" content="${escapeHtml(description)}">
+<meta property="og:video" content="${escapeHtml(url)}">
+<meta property="og:video:secure_url" content="${escapeHtml(url)}">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="1200">
+<meta property="og:video:height" content="630">
+<script type="application/ld+json">
+${jsonForScript({
+  '@context': 'https://schema.org',
+  '@type': 'VideoObject',
+  name: title,
+  description,
+  thumbnailUrl: image,
+  contentUrl: url,
+  embedUrl: `${base}/video`,
+  duration: 'PT4S',
+  uploadDate: '2026-12-05T00:00:00Z',
+  width: 1200,
+  height: 630,
+})}
+</script>`,
+    });
+    return c.html(html);
   });
 
   app.get(LOGO_ASSET_PATH, () => {
@@ -2627,6 +2739,7 @@ export function createApp(runtime: Runtime): Hono {
         ? await cachedLeadCard(`${id}:${lang}`, renderCard)
         : await renderCard();
       if (anonymous && leadCardTtlMs > 0) c.header('Cache-Control', `public, max-age=${runtime.env.RADAR_LEAD_CACHE_SEC}`);
+      c.header('Vary', 'Cookie, Accept-Language');
       return c.html(html);
     } catch (err) {
       if (err instanceof LeadCardNotFound) {
