@@ -4353,7 +4353,10 @@ function renderPublicSources(data: SourcesPageData, health: SourceHealth[]): str
   <a class="btn ghost" href="${REPO_URL}/issues/new?template=source-request.yml" target="_blank" rel="noopener noreferrer">${ru ? 'Предложить источник' : 'Suggest a source'}</a>
   <a class="btn ghost" href="${REPO_URL}/blob/main/docs/${ru ? 'GETTING_STARTED.md#5-делиться-с-хабом-и-получать-рейтинг' : 'GETTING_STARTED_EN.md#5-sharing-with-the-hub-and-earning-reputation'}" target="_blank" rel="noopener noreferrer">${ru ? 'Подключить свой узел или парсер' : 'Connect your node or parser'}</a>
 </div>`;
-  return layout({ title: t.navSources, version: data.version, active: 'sources', body, auth: data.auth, lang });
+  return layout({ title: t.navSources, version: data.version, active: 'sources', body, auth: data.auth, lang, head: `<meta name="description" content="${escapeHtml(ru
+    ? `Площадки, с которых openradar собирает заказы и вакансии: ${sorted.length} источников, ${total} новых публикаций за сутки. Открытые ленты бирж и узлы участников.`
+    : `The boards openradar reads: ${sorted.length} sources, ${total} new posts in the last 24 hours. Open board feeds and participant nodes.`)}">
+<link rel="canonical" href="/sources">` });
 }
 
 /** Russian-language boards; the rest of the boards are foreign. */

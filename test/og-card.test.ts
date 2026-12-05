@@ -26,6 +26,10 @@ function makeRuntime(overrides: Partial<Env> = {}): Runtime {
   return runtime;
 }
 
+async function seedSource(runtime: Runtime): Promise<void> {
+  await runtime.store.createSource({ id: 'source-1', kind: 'rss', title: 'Test source' });
+}
+
 function makeLead(overrides: Partial<Lead> = {}): Lead {
   return {
     id: 'og-lead-1',
@@ -67,6 +71,7 @@ describe('per-lead OpenGraph card', () => {
 
   it('serves the image only for guest-visible leads, with immutable caching', async () => {
     const runtime = makeRuntime();
+    await seedSource(runtime);
     await runtime.store.insertLead(makeLead());
     await runtime.store.insertLead(makeLead({ id: 'og-hidden', state: 'hidden_junk' }));
     const app = createApp(runtime);
@@ -84,6 +89,7 @@ describe('per-lead OpenGraph card', () => {
 
   it('puts one full set of social tags on the lead page', async () => {
     const runtime = makeRuntime();
+    await seedSource(runtime);
     await runtime.store.insertLead(makeLead());
     const app = createApp(runtime);
     const res = await app.request('/leads/og-lead-1');
