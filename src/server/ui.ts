@@ -3,6 +3,7 @@ import type { AccessKind, Contact, Lead, LeadVoteSignal, RunRecord, SourceHealth
 import { decodeHtmlEntities, escapeHtml, firstLine, jsonForScript, truncate } from '../core/text.ts';
 import { type SupportedLang, getTranslations, translateCity, translateSkill, translateSourceTitle } from './i18n.ts';
 import { renderLogo } from './logo.ts';
+import { themeStyleBlock } from './theme.ts';
 import { type AnalyticsConfig, analyticsBody, analyticsHead } from './analytics.ts';
 import { formatLeadText } from './format.ts';
 import { activeFilterCount, budgetStepsFor, type FeedFilters, hasActiveFilters, rankedWindowApplies } from './filters.ts';
@@ -310,55 +311,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const STYLE = `
-:root {
-  --bg: #ffffff;
-  --surface: #fafafa;
-  --surface-hover: #f4f4f5;
-  --ink: #09090b;
-  --muted: #71717a;
-  --line: #e4e4e7;
-  --line-strong: #d4d4d8;
-  --soft: #f4f4f5;
-  --emerald: #10b981;
-  --rose: #ef4444;
-  --amber: #f59e0b;
-  /* Form controls: one height, pill corners like the buttons, a soft grey ring on focus. */
-  --control-h: 36px;
-  --control-radius: 9999px;
-  --focus-ring: 0 0 0 3px rgba(113, 113, 122, 0.22);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #09090b;
-    --surface: #121215;
-    --surface-hover: #1c1c22;
-    --ink: #f4f4f5;
-    --muted: #a1a1aa;
-    --line: #27272a;
-    --line-strong: #3f3f46;
-    --soft: #18181b;
-    --emerald: #34d399;
-    --rose: #f87171;
-    --amber: #fbbf24;
-  }
-}
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #09090b;
-  --surface: #121215;
-  --surface-hover: #1c1c22;
-  --ink: #f4f4f5;
-  --muted: #a1a1aa;
-  --line: #27272a;
-  --line-strong: #3f3f46;
-  --soft: #18181b;
-  --emerald: #34d399;
-  --rose: #f87171;
-  --amber: #fbbf24;
-}
+${themeStyleBlock()}
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; color-scheme: light dark; }
 /* Every text field, select and textarea looks the same unless a component says otherwise:
@@ -448,9 +401,9 @@ main {
   align-items: center;
   gap: 5px;
   font-size: 11px;
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: var(--bad-ink);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
   border-radius: 3px;
   padding: 2px 6px;
   margin-top: 4px;
@@ -555,7 +508,7 @@ main {
 .user-pill:hover, .user-pill[aria-expanded="true"] {
   border-color: var(--ink);
   background: var(--bg);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 .user-avatar-badge {
   width: 24px;
@@ -593,7 +546,7 @@ main {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-md);
   z-index: 100;
 }
 .user-menu-info {
@@ -628,10 +581,10 @@ main {
   text-decoration: none;
 }
 .user-menu-link.danger {
-  color: #ef4444;
+  color: var(--bad-ink);
 }
 .user-menu-link.danger:hover {
-  background: rgba(239, 68, 68, 0.08);
+  background: var(--bad-soft);
 }
 .user-menu-logout {
   margin: 0;
@@ -645,7 +598,7 @@ main {
   cursor: pointer;
 }
 .user-menu-logout .user-menu-link:hover {
-  background: rgba(239, 68, 68, 0.08);
+  background: var(--bad-soft);
 }
 .auth-signin-btn {
   display: inline-flex;
@@ -757,7 +710,7 @@ dialog[open] {
   }
 }
 dialog::backdrop {
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--backdrop);
 }
 .list { border-top: 1px solid var(--line); }
 .row {
@@ -812,7 +765,7 @@ dialog::backdrop {
   border-radius: 50%;
   margin-right: 6px;
   vertical-align: 1px;
-  background: #a1a1aa;
+  background: var(--dot-muted);
 }
 .dot.ok {
   background: var(--emerald);
@@ -820,10 +773,10 @@ dialog::backdrop {
 }
 .dot.err {
   background: var(--rose);
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2);
+  box-shadow: 0 0 0 2px var(--bad-line);
 }
 .dot.warn { background: var(--amber); }
-.dot.info { background: #3b82f6; }
+.dot.info { background: var(--info); }
 .search-hero {
   margin: 4px 0 14px;
   display: flex;
@@ -959,7 +912,7 @@ dialog::backdrop {
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 12px 14px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-md);
   z-index: 90;
 }
 .search-suggestions.active {
@@ -1109,8 +1062,8 @@ dialog::backdrop {
   font-size: 11px;
 }
 .vote-btn-danger:hover {
-  border-color: var(--rose);
-  color: var(--rose);
+  border-color: var(--bad-ink);
+  color: var(--bad-ink);
 }
 .vote-btn.active {
   background: var(--ink);
@@ -1122,12 +1075,12 @@ dialog::backdrop {
   opacity: 0.85;
 }
 .vote-btn-danger.active {
-  background: #dc2626;
-  color: #fff;
-  border-color: #dc2626;
+  background: var(--bad-ink);
+  color: var(--bg);
+  border-color: var(--bad-ink);
 }
 .vote-btn-danger.active .vote-count {
-  color: #fff;
+  color: var(--bg);
   opacity: 0.85;
 }
 .feed-title {
@@ -1338,7 +1291,7 @@ dialog::backdrop {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-md);
   z-index: 120;
   padding: 4px;
   overflow-y: auto;
@@ -1382,7 +1335,7 @@ dialog::backdrop {
 }
 .custom-dropdown-item.selected {
   font-weight: 600;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--soft);
 }
 .custom-dropdown-count {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -1498,15 +1451,15 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
 .lead-actions { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .lead-actions .btn { white-space: nowrap; }
 .icon-btn.done {
-  color: var(--emerald);
-  border-color: var(--emerald);
+  color: var(--ok-ink);
+  border-color: var(--ok-ink);
 }
 .text-warn {
-  color: var(--rose);
+  color: var(--bad-ink);
   font-weight: 500;
 }
 .text-ok {
-  color: #16a34a;
+  color: var(--ok-ink);
   font-weight: 500;
 }
 .row-sub {
@@ -1516,9 +1469,9 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   margin-top: 2px;
 }
 .caution-banner {
-  border-left: 2px solid var(--rose);
+  border-left: 2px solid var(--bad-ink);
   padding: 8px 12px;
-  color: var(--rose);
+  color: var(--bad-ink);
   font-size: 13px;
   margin: 16px 0;
   background: transparent;
@@ -1526,32 +1479,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   align-items: center;
   gap: 8px;
 }
-/* Explainable scoring: a full-width card under the facts list. Semantic tones are
-   defined once here (light + dark) so every pass/fail mark keeps readable contrast. */
-:root {
-  --ok-ink: #15803d;
-  --ok-soft: rgba(34, 197, 94, .12);
-  --ok-line: rgba(34, 197, 94, .38);
-  --warn-ink: #b45309;
-  --warn-soft: rgba(245, 158, 11, .14);
-  --warn-line: rgba(245, 158, 11, .42);
-  --bad-ink: #dc2626;
-  --bad-soft: rgba(239, 68, 68, .10);
-  --bad-line: rgba(239, 68, 68, .38);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ok-ink: #4ade80;
-    --ok-soft: rgba(52, 211, 153, .14);
-    --ok-line: rgba(52, 211, 153, .40);
-    --warn-ink: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, .14);
-    --warn-line: rgba(251, 191, 36, .42);
-    --bad-ink: #f87171;
-    --bad-soft: rgba(248, 113, 113, .13);
-    --bad-line: rgba(248, 113, 113, .40);
-  }
-}
+/* Explainable scoring: a full-width card under the facts list. Tones come from the
+   shared token block, so every pass/fail mark keeps readable contrast in both themes. */
 .verdict {
   display: inline-flex;
   align-items: center;
@@ -1628,7 +1557,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   line-height: 1.45;
   white-space: normal;
   text-align: left;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+  box-shadow: var(--shadow-pop);
   display: none;
   opacity: 0;
   visibility: hidden;
@@ -1661,7 +1590,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   border-color: var(--ink);
   color: var(--ink);
   text-decoration: none;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 .btn:active { transform: scale(0.97); }
 .btn.btn-sm {
@@ -1678,11 +1607,11 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   background: var(--surface-hover);
   border-color: var(--ink);
   color: var(--ink);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--shadow-xs);
 }
 .btn.ghost:active { transform: scale(0.97); }
 .btn.danger { border-style: dashed; }
-.btn.danger:hover { border-color: var(--rose); color: var(--rose); }
+.btn.danger:hover { border-color: var(--bad-ink); color: var(--bad-ink); }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .empty {
   border: 1px dashed var(--line);
@@ -1708,7 +1637,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
 @media (max-width: 900px) { .paths { grid-template-columns: minmax(0, 1fr); } }
 .path { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .path-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; }
-.path-icon { color: var(--emerald); font-weight: 700; }
+.path-icon { color: var(--ok-ink); font-weight: 700; }
 .path-time { margin-left: auto; font-size: 11px; color: var(--muted); background: var(--soft); border-radius: 5px; padding: 2px 7px; white-space: nowrap; }
 .path p { margin: 0; font-size: 12.5px; color: var(--muted); }
 .path pre { margin: 0; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: 12px/1.6 ui-monospace, "SF Mono", Consolas, monospace; overflow-x: auto; }
@@ -1745,7 +1674,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   border-color: var(--line-strong);
   background: var(--surface-hover);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(9, 9, 11, .06);
+  box-shadow: var(--shadow-sm);
 }
 .catalog-grid .catalog-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .catalog-card-title { display: block; font-size: 14px; font-weight: 600; line-height: 1.35; }
@@ -1803,8 +1732,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
 .rs-transform-list { list-style: none; padding: 0; margin: 0; font-size: 12.5px; }
 .rs-transform-list li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .rs-transform-list li:last-child { border-bottom: none; }
-.rs-diff-down { color: var(--rose); font-weight: 600; font-family: monospace; }
-.rs-diff-up { color: var(--emerald); font-weight: 600; font-family: monospace; }
+.rs-diff-down { color: var(--bad-ink); font-weight: 600; font-family: monospace; }
+.rs-diff-up { color: var(--ok-ink); font-weight: 600; font-family: monospace; }
 .rs-bump-box { border: 1px solid var(--line); border-radius: 8px; padding: 16px; background: var(--bg); overflow-x: auto; }
 .rs-bump-svg { width: 100%; height: auto; display: block; }
 .bump-spline { transition: d 0.45s cubic-bezier(0.4, 0, 0.2, 1); }
@@ -1817,8 +1746,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
   .rs-transform-grid { grid-template-columns: 1fr; }
   .rs-dual-head, .rs-dual-row { grid-template-columns: 1fr; gap: 6px; }
   .rs-dual-vol, .rs-dual-cap { justify-content: flex-start; }
-}
-@media (max-width: 600px) {
   .rs-row { grid-template-columns: 1fr minmax(84px, auto); }
   .rs-track { grid-column: 1 / -1; grid-row: 2; }
   .rs-findings li { flex-direction: column; }
@@ -1905,7 +1832,7 @@ td { padding: 10px 10px; border-bottom: 1px solid var(--line); vertical-align: t
 tr:last-child td { border-bottom: 0; }
 table a { color: inherit; text-decoration: none; }
 table a:hover { text-decoration: underline; }
-.error { color: var(--rose); font-weight: 600; }
+.error { color: var(--bad-ink); font-weight: 600; }
 .back {
   display: inline-block;
   margin-bottom: 16px;
@@ -1946,9 +1873,9 @@ legend {
 .profile-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 .profile-table td { padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: top; }
 .profile-points { font-weight: 600; white-space: nowrap; width: 48px; }
-.profile-points.neg { color: var(--danger, #b42318); }
-.profile-status.credited { color: color-mix(in srgb, #16a34a 75%, var(--ink)); }
-.profile-status.hidden { color: color-mix(in srgb, #ef4444 80%, var(--ink)); }
+.profile-points.neg { color: var(--danger); }
+.profile-status.credited { color: var(--ok-ink); }
+.profile-status.hidden { color: var(--bad-ink); }
 .ui-icon { flex: none; vertical-align: -3px; }
 .btn .ui-icon { margin-right: 6px; }
 .btn.icon-only .ui-icon { margin-right: 0; }
@@ -1970,7 +1897,7 @@ legend {
 .tg-connect:empty { display: none; }
 .tg-qr { margin-top: 12px; display: grid; gap: 8px; justify-items: start; }
 .tg-qr[hidden], .tg-qr [hidden] { display: none; }
-.tg-qr img { background: #fff; border-radius: 8px; border: 1px solid var(--line); max-width: 100%; height: auto; }
+.tg-qr img { background: var(--qr-bg); border-radius: 8px; border: 1px solid var(--line); max-width: 100%; height: auto; }
 .tg-qr ol { margin: 0; padding-left: 18px; }
 .tg-source-form { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 .tg-source-form[hidden] { display: none; }
@@ -1988,10 +1915,59 @@ legend {
 .tg-folder-chip { font-size: 12px; padding: 3px 8px; border-radius: 6px; border: 1px dashed var(--line); background: var(--surface); color: var(--ink); cursor: pointer; transition: all 0.15s ease; }
 .tg-folder-chip:hover { border-color: var(--ink); background: var(--soft); }
 .confirm-dialog { border: 1px solid var(--line); border-radius: 12px; padding: 20px; max-width: min(420px, calc(100vw - 32px)); background: var(--bg); color: var(--ink); }
-.confirm-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.confirm-dialog::backdrop { background: var(--backdrop); }
 .confirm-dialog h3 { margin: 0 0 6px; font-size: 16px; }
 .confirm-dialog p { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
 .confirm-dialog .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Shared dialog shell. Replaces per-dialog inline style strings so every modal
+   inherits the theme tokens and the same elevation. */
+.dialog-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  padding: 24px;
+  max-width: 480px;
+  width: calc(100vw - 32px);
+  box-shadow: var(--shadow-dialog);
+}
+.dialog-card.compact { max-width: 400px; }
+.dialog-card::backdrop { background: var(--backdrop); }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.dialog-head h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.dialog-close { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 22px; line-height: 1; padding: 0; }
+.dialog-close.compact { font-size: 18px; }
+.dialog-intro { font-size: 13px; line-height: 1.55; margin: 0 0 20px; }
+.dialog-actions { display: grid; gap: 12px; }
+.dialog-github { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; font-size: 13.5px; font-weight: 600; text-decoration: none; }
+.form-grid { display: grid; gap: 14px; }
+.form-row { display: grid; gap: 5px; }
+.form-label { font-size: 12px; color: var(--muted); }
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* Toast: dynamic state is a class, not inline CSS. */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 9999;
+  max-width: 360px;
+  padding: 12px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-pop);
+  background: var(--ink);
+  color: var(--bg);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  pointer-events: none;
+}
+.toast.error { background: var(--bad-ink); }
+.toast.visible { opacity: 1; transform: translateY(0); }
+.footer-desc { margin: 8px 0 0; }
+.center-actions { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+.form-max { max-width: 760px; }
 .notice-inline { color: var(--muted); margin-top: 2px; }
 /* Sources catalog (/sources/catalog): a row with a side action. Scoped away from
    the SEO .catalog-grid cards so the shared class names never override each other. */
@@ -2042,13 +2018,13 @@ legend {
   margin-bottom: 48px;
 }
 .error-box {
-  border: 1px solid var(--rose);
-  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid var(--bad-line);
+  background: var(--bad-soft);
   padding: 10px 12px;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--rose);
+  color: var(--bad-ink);
 }
 .lead-state-notice { margin: 12px 0 0; }
 /* Extension page */
@@ -2074,7 +2050,7 @@ legend {
 .ext-feature-title { font-weight: 600; margin-bottom: 4px; }
 .ext-privacy { margin: 0 0 28px; }
 .ext-ping { font-size: 12px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
-.ext-ping.ok { color: #059669; }
+.ext-ping.ok { color: var(--ok-ink); }
 .ext-subhead { font-size: 13px; margin: 18px 0 0; }
 .ext-source { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 6px; min-width: 0; }
 .ext-source-title { font-weight: 600; font-size: 13px; }
@@ -2230,8 +2206,8 @@ footer {
 .review-note { width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font-family: inherit; transition: border-color .15s ease; }
 .review-note:focus { outline: none; border-color: var(--ink); }
 .review-modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px; }
-.review-modal-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.45); }
-.review-modal-card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; max-width: 480px; width: 100%; padding: 20px 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.15); }
+.review-modal-backdrop { position: absolute; inset: 0; background: var(--backdrop); }
+.review-modal-card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; max-width: 480px; width: 100%; padding: 20px 24px; box-shadow: var(--shadow-md); }
 .review-modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .review-modal-head h3 { margin: 0; font-size: 16px; font-weight: 600; }
 .review-help-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; line-height: 1.5; color: var(--ink); }
@@ -2291,7 +2267,7 @@ footer {
   gap: 8px 24px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .footer-catalog-grid {
     grid-template-columns: 1fr;
   }
@@ -2351,65 +2327,67 @@ footer {
     align-items: center;
     gap: 8px;
   }
-  /* Mobile header: plus button and user avatar button are identical 34px circles */
-  .btn-submit {
-    width: 34px !important;
-    height: 34px !important;
-    min-width: 34px !important;
-    min-height: 34px !important;
-    padding: 0 !important;
-    border-radius: 50% !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    box-sizing: border-box !important;
+  /* Mobile header: plus button and user avatar button are identical 34px circles.
+     The .top prefix outranks the generic .btn{min-height:40px} rule below, so no
+     !important is needed. */
+  .top .btn-submit {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
   }
-  .btn-submit .btn-label {
-    display: none !important;
+  .top .btn-submit .btn-label {
+    display: none;
   }
-  .btn-submit .btn-plus {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    font-size: 18px !important;
-    line-height: 1 !important;
-    margin: 0 !important;
+  .top .btn-submit .btn-plus {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    line-height: 1;
+    margin: 0;
   }
-  .user-pill {
-    width: 34px !important;
-    height: 34px !important;
-    min-width: 34px !important;
-    min-height: 34px !important;
-    padding: 0 !important;
-    border-radius: 50% !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    box-sizing: border-box !important;
+  .top .user-pill {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
   }
-  .user-handle-text {
-    display: none !important;
+  .top .user-handle-text {
+    display: none;
   }
-  .user-pill .chevron-svg {
-    display: none !important;
+  .top .user-pill .chevron-svg {
+    display: none;
   }
-  .user-avatar-badge {
+  .top .user-avatar-badge {
     width: 24px;
     height: 24px;
     margin: 0;
   }
-  .auth-signin-btn {
-    height: 34px !important;
-    min-height: 34px !important;
-    padding: 0 14px !important;
-    font-size: 12.5px !important;
-    border-radius: 9999px !important;
+  .top .auth-signin-btn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 14px;
+    font-size: 12.5px;
+    border-radius: 9999px;
   }
   .page-head { flex-direction: column; align-items: flex-start; gap: 14px; }
   .lead-actions { width: 100%; display: flex; gap: 8px; }
   .lead-actions .btn { flex: 1 1 auto; text-align: center; padding: 8px 12px; }
   .lead-actions .icon-only { flex: 0 0 40px; height: 40px; padding: 0; }
-  .detail-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 28px; }
+  .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .grid { grid-template-columns: 1fr; }
   .search-hero { margin: 4px 0 12px; gap: 8px; }
   .search-form { display: flex; flex-direction: column; gap: 12px; width: 100%; }
@@ -2622,7 +2600,7 @@ ${input.body}
   <div class="footer-wrap">
     <div class="footer-col footer-col-brand">
       <p class="footer-brand"><a href="/" aria-label="openradar">${renderLogo({ height: 16 })}</a></p>
-      <p style="margin:8px 0 0">${escapeHtml(t.footerDesc)}</p>
+      <p class="footer-desc">${escapeHtml(t.footerDesc)}</p>
     </div>
     <div class="footer-col">
       <div class="footer-col-title">${escapeHtml(lang === 'ru' ? 'Категории' : 'Categories')}</div>
@@ -2667,16 +2645,16 @@ ${input.body}
     </span>
   </div>
 </footer>
-<dialog id="auth-vote-dialog" style="border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);padding:24px;max-width:400px;width:calc(100vw - 32px);box-shadow:0 16px 40px rgba(0,0,0,0.22)">
-  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-    <div style="display:inline-flex;align-items:center">${renderLogo({ height: 28 })}</div>
-    <button type="button" onclick="document.getElementById('auth-vote-dialog').close()" aria-label="${escapeHtml(t.closeDialog)}" title="${escapeHtml(t.closeDialog)}" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:22px;line-height:1;padding:0">&times;</button>
+<dialog id="auth-vote-dialog" class="dialog-card compact">
+  <div class="dialog-head">
+    <div>${renderLogo({ height: 28 })}</div>
+    <button type="button" class="dialog-close" onclick="document.getElementById('auth-vote-dialog').close()" aria-label="${escapeHtml(t.closeDialog)}" title="${escapeHtml(t.closeDialog)}">&times;</button>
   </div>
-  <p class="muted" style="font-size:13px;line-height:1.55;margin:0 0 20px">
+  <p class="muted dialog-intro">
     ${escapeHtml(lang === 'ru' ? 'Войдите через GitHub для голосования, оценки качества и участия в сети.' : 'Sign in with GitHub to vote, curate leads and see contacts.')}
   </p>
-  <div style="display:grid;gap:12px">
-    <a class="btn primary" id="auth-vote-github-btn" href="/auth/github" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;font-size:13.5px;font-weight:600;text-decoration:none">
+  <div class="dialog-actions">
+    <a class="btn primary dialog-github" id="auth-vote-github-btn" href="/auth/github">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
       <span>${escapeHtml(t.signInGithub)}</span>
     </a>
@@ -2726,14 +2704,14 @@ document.addEventListener('click', function(e) {
   }
 });
 </script>
-<dialog id="add-source-dialog" style="border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:24px;max-width:480px;width:calc(100vw - 32px);box-shadow:0 16px 40px rgba(0,0,0,0.18)">
-  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
-    <h3 style="margin:0;font-size:16px;font-weight:600">${escapeHtml(t.addSource)}</h3>
-    <button type="button" onclick="document.getElementById('add-source-dialog').close()" aria-label="${escapeHtml(t.closeDialog)}" title="${escapeHtml(t.closeDialog)}" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:18px;line-height:1">&times;</button>
+<dialog id="add-source-dialog" class="dialog-card">
+  <div class="dialog-head">
+    <h3>${escapeHtml(t.addSource)}</h3>
+    <button type="button" class="dialog-close compact" onclick="document.getElementById('add-source-dialog').close()" aria-label="${escapeHtml(t.closeDialog)}" title="${escapeHtml(t.closeDialog)}">&times;</button>
   </div>
-  <form method="post" action="/sources" style="display:grid;gap:14px">
-    <div style="display:grid;gap:5px">
-      <label style="font-size:12px;color:var(--muted)">${escapeHtml(t.protocol)}</label>
+  <form method="post" action="/sources" class="form-grid">
+    <div class="form-row">
+      <label class="form-label">${escapeHtml(t.protocol)}</label>
       <select name="kind" id="dlg-kind" onchange="
         const val = this.value;
         document.getElementById('dlg-url-grp').style.display = val === 'rss' ? 'grid' : 'none';
@@ -2745,19 +2723,19 @@ document.addEventListener('click', function(e) {
         <option value="imap">IMAP</option>
       </select>
     </div>
-    <div style="display:grid;gap:5px">
-      <label style="font-size:12px;color:var(--muted)">${escapeHtml(t.sourceName)}</label>
+    <div class="form-row">
+      <label class="form-label">${escapeHtml(t.sourceName)}</label>
       <input name="title" required placeholder="${lang === 'en' ? 'E.g. My blog or Private newsletter' : 'Например: Мой блог или Закрытая рассылка'}">
     </div>
-    <div id="dlg-url-grp" style="display:grid;gap:5px">
-      <label style="font-size:12px;color:var(--muted)">${escapeHtml(t.urlFeed)}</label>
+    <div id="dlg-url-grp" class="form-row">
+      <label class="form-label">${escapeHtml(t.urlFeed)}</label>
       <input name="url" placeholder="https://example.com/feed.xml">
     </div>
-    <div id="dlg-tg-grp" style="display:none;gap:5px">
-      <label style="font-size:12px;color:var(--muted)">${escapeHtml(t.channelTelegram)}</label>
+    <div id="dlg-tg-grp" class="form-row" style="display:none">
+      <label class="form-label">${escapeHtml(t.channelTelegram)}</label>
       <input name="channel" placeholder="freelance_orders">
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+    <div class="form-actions">
       <button class="btn ghost" type="button" onclick="document.getElementById('add-source-dialog').close()">${escapeHtml(t.cancel)}</button>
       <button class="btn" type="submit">${escapeHtml(t.createSource)}</button>
     </div>
@@ -2774,19 +2752,13 @@ function showToast(message, isError) {
   if (!toast) {
     toast = document.createElement('div');
     toast.id = 'global-toast';
-    toast.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:9999;max-width:360px;padding:12px 18px;border-radius:8px;font-size:13px;line-height:1.4;box-shadow:0 8px 24px rgba(0,0,0,0.2);transition:opacity 0.2s ease,transform 0.2s ease;pointer-events:none;';
     document.body.appendChild(toast);
   }
-  toast.style.background = isError ? 'var(--rose, #ef4444)' : 'var(--ink, #09090b)';
-  toast.style.color = '#fff';
+  toast.className = 'toast' + (isError ? ' error' : '');
   toast.textContent = message;
-  toast.style.opacity = '1';
-  toast.style.transform = 'translateY(0)';
+  toast.classList.add('visible');
   clearTimeout(toast._timeout);
-  toast._timeout = setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateY(8px)';
-  }, 4000);
+  toast._timeout = setTimeout(() => toast.classList.remove('visible'), 4000);
 }
 
 async function poll(url, button) {
@@ -3620,6 +3592,38 @@ ${POLL_SCRIPT}
       'query-input': 'required name=search_term_string',
     },
   };
+  // AI answer engines (ChatGPT Search, Perplexity, Claude, Gemini) recognise the site itself
+  // through Organization/SoftwareApplication, not through WebSite alone: the entity name, the
+  // free open-source positioning and the licence decide whether the domain is cited as a source.
+  const siteEntitySchema = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': `${siteUrl}/#organization`,
+        name: 'openradar',
+        url: siteUrl,
+        logo: `${siteUrl}/og.png`,
+        description: lang === 'ru'
+          ? 'Открытая база заказов и вакансий в IT, digital и креативе: биржи, сайты вакансий и Telegram-каналы в одной ленте.'
+          : 'Open feed of IT, digital and creative jobs and freelance orders from boards, career sites and Telegram channels.',
+        sameAs: [REPO_URL],
+      },
+      {
+        '@type': 'WebApplication',
+        '@id': `${siteUrl}/#app`,
+        name: 'openradar',
+        url: siteUrl,
+        applicationCategory: 'BusinessApplication',
+        operatingSystem: 'Web',
+        description: metaDesc,
+        isAccessibleForFree: true,
+        license: `${REPO_URL}/blob/main/LICENSE`,
+        publisher: { '@id': `${siteUrl}/#organization` },
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'RUB' },
+      },
+    ],
+  };
 
   return layout({
     title: pageTitle,
@@ -3635,8 +3639,14 @@ ${POLL_SCRIPT}
 <meta property="og:description" content="${escapeHtml(metaDesc)}">
 <meta property="og:url" content="${escapeHtml(pageCanonical)}">
 <meta name="twitter:description" content="${escapeHtml(metaDesc)}">
+<link rel="alternate" hreflang="ru" href="${escapeHtml(`${siteUrl}${typeParam}`)}">
+<link rel="alternate" hreflang="en" href="${escapeHtml(`${siteUrl}${typeParam ? `${typeParam}&` : '?'}lang=en`)}">
+<link rel="alternate" hreflang="x-default" href="${escapeHtml(`${siteUrl}${typeParam}`)}">
 <script type="application/ld+json">
 ${jsonForScript(websiteSchema)}
+</script>
+<script type="application/ld+json">
+${jsonForScript(siteEntitySchema)}
 </script>`,
   });
 }
@@ -4179,7 +4189,7 @@ export function renderSourcesPage(data: SourcesPageData): string {
   const empty = `<div class="empty">
     <h2>Источников пока нет</h2>
     <p>Подключите площадки из каталога (FL.ru, Хабр Карьера, Kwork, hh.ru, зарубежные доски) или добавьте свой источник вручную.</p>
-    <div style="display:flex;gap:8px;justify-content:center;margin-top:14px">
+    <div class="center-actions">
       <a class="btn" href="/sources/catalog">Открыть каталог</a>
       <a class="btn ghost" href="/sources/new">Добавить вручную</a>
     </div>
@@ -5457,7 +5467,7 @@ export function renderSubmitPage(data: SubmitPageData): string {
 <div class="empty" style="margin-top:24px">
   <h2>${escapeHtml(t.submitGuestTitle)}</h2>
   <p>${escapeHtml(t.submitGuestDesc)}</p>
-  <div style="display:flex;gap:8px;justify-content:center;margin-top:14px">${githubButton}</div>
+  <div class="center-actions">${githubButton}</div>
 </div>`;
     return layout({
       title: t.submitTitle,
@@ -5478,7 +5488,7 @@ export function renderSubmitPage(data: SubmitPageData): string {
   </div>
 </div>
 
-<form id="submit-form" method="post" action="/submit" class="form" style="max-width:760px">
+<form id="submit-form" method="post" action="/submit" class="form form-max">
   <div class="search-bar">
     <div class="search-input-wrap">
       <svg class="search-icon-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
