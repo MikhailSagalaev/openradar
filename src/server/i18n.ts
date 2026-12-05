@@ -188,6 +188,10 @@ export interface Translations {
   shareLead: string;
   linkCopied: string;
   filtersTitle: string;
+  activeFilters: string;
+  filterRemove: string;
+  filterRemoveAll: string;
+  filterApply: string;
   profileTitle: string;
   notFoundTitle: string;
   notFoundDesc: string;
@@ -403,6 +407,10 @@ export const RU: Translations = {
   shareLead: 'Поделиться',
   linkCopied: 'Ссылка скопирована',
   filtersTitle: 'Фильтры и сортировка',
+  activeFilters: 'Активные фильтры',
+  filterRemove: 'Убрать фильтр',
+  filterRemoveAll: 'Убрать все фильтры',
+  filterApply: 'Готово',
   profileTitle: 'Мой профиль',
   extensionGuide: 'Расширение для браузера',
   submitTitle: 'Добавить по ссылке',
@@ -613,6 +621,10 @@ export const EN: Translations = {
   shareLead: 'Share',
   linkCopied: 'Link copied',
   filtersTitle: 'Filters and sorting',
+  activeFilters: 'Active filters',
+  filterRemove: 'Remove filter',
+  filterRemoveAll: 'Remove all filters',
+  filterApply: 'Done',
   profileTitle: 'My profile',
   extensionGuide: 'Browser Extension',
   submitTitle: 'Submit by URL',

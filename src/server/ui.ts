@@ -1395,6 +1395,46 @@ dialog::backdrop {
 }
 .filter-check input { margin: 0; accent-color: var(--ink); }
 .filter-reset { font-size: 13px; color: var(--muted); }
+.filter-apply { display: none; }
+.active-filters {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.active-filters-label { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.active-filter-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 5px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: var(--soft);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.active-filter-chip-label { color: var(--muted); font-size: 11.5px; }
+.active-filter-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 1px;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  text-decoration: none;
+}
+.active-filter-remove:hover { color: var(--ink); background: var(--surface-hover); }
+.active-filters-reset { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 @media (max-width: 640px) {
   .filter-bar select { flex: 1 1 calc(50% - 4px); min-width: 0; height: 40px; padding: 0 34px 0 12px; }
   .filter-check { height: 40px; }
@@ -2414,6 +2454,14 @@ footer {
   .filter-check { flex: 1 1 calc(50% - 4px); justify-content: center; height: 38px; min-height: 38px; }
   .filter-bar .btn.ghost.filter-follow { height: 38px; min-height: 38px; padding: 0 14px; }
   .filter-rss { display: inline-flex; align-items: center; height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 9999px; font-size: 13px; color: var(--ink); }
+  .filter-apply { display: inline-flex; align-items: center; justify-content: center; flex: 1 1 100%; height: 40px; min-height: 40px; border: 1px solid var(--ink); border-radius: 9999px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600; }
+  .active-filters { display: block; margin-bottom: 12px; font-size: 13px; }
+  .active-filters-label { font-size: 13px; }
+  .active-filter-list { margin-top: 8px; }
+  .active-filter-chip { min-height: 32px; padding: 4px 6px 4px 11px; font-size: 13px; }
+  .active-filter-chip-label { font-size: 12px; }
+  .active-filter-remove { width: 24px; height: 24px; font-size: 12px; }
+  .active-filters-reset { display: inline-block; margin-top: 8px; font-size: 13px; }
   .search-bar .search-kbd, .search-bar .search-rss-inside { display: none; }
   /* The feed starts higher: a smaller title and tighter gaps above it. */
   .feed-title { font-size: 20px; }
@@ -3227,6 +3275,98 @@ export function renderLeadsPage(data: LeadsPageData): string {
     Boolean(filters.language && filters.language !== filters.defaultLanguage)
   );
 
+  interface ActiveFilterChip {
+    key: string;
+    label: string;
+    value: string;
+    href: string;
+  }
+  const activeFilterChips: ActiveFilterChip[] = [];
+  if (filters.sort !== (filters.defaultSort ?? 'new')) {
+    activeFilterChips.push({
+      key: 'sort',
+      label: t.sortSelectLabel,
+      value: sortLabelMap[filters.sort] ?? filters.sort,
+      href: hrefWith({ sort: undefined, page: undefined }),
+    });
+  }
+  if (filters.direction) {
+    activeFilterChips.push({
+      key: 'direction',
+      label: t.directionSelectLabel,
+      value: directionItems.find((i) => i.value === filters.direction)?.label ?? filters.direction,
+      href: hrefWith({ direction: undefined, page: undefined }),
+    });
+  }
+  if (filters.grade) {
+    activeFilterChips.push({
+      key: 'grade',
+      label: t.gradeSelectLabel,
+      value: gradeLabelMap[filters.grade] ?? filters.grade,
+      href: hrefWith({ grade: undefined, page: undefined }),
+    });
+  }
+  if (filters.budgetRub) {
+    activeFilterChips.push({
+      key: 'budget',
+      label: t.budgetSelectLabel,
+      value: t.budgetFrom.replace('{n}', formatBudget(filters.budgetRub).replace(/\s*₽$/, '')),
+      href: hrefWith({ budget: undefined, page: undefined }),
+    });
+  }
+  if (filters.skill) {
+    activeFilterChips.push({
+      key: 'skill',
+      label: t.skillSelectLabel,
+      value: translateSkill(filters.skill, lang),
+      href: hrefWith({ skill: undefined, page: undefined }),
+    });
+  }
+  if (filters.language && filters.language !== filters.defaultLanguage) {
+    activeFilterChips.push({
+      key: 'language',
+      label: t.langSelectLabel,
+      value: filters.language === 'ru' ? t.langRu : t.langEn,
+      href: hrefWith({ language: undefined, page: undefined }),
+    });
+  }
+  if (filters.it) {
+    activeFilterChips.push({
+      key: 'it',
+      label: t.itOnly,
+      value: t.itOnly,
+      href: hrefWith({ it: undefined, page: undefined }),
+    });
+  }
+  if (filters.remote) {
+    activeFilterChips.push({
+      key: 'remote',
+      label: t.remoteOnly,
+      value: t.remoteOnly,
+      href: hrefWith({ remote: undefined, page: undefined }),
+    });
+  }
+  const resetFiltersHref = hrefWith({
+    sort: undefined,
+    direction: undefined,
+    grade: undefined,
+    budget: undefined,
+    skill: undefined,
+    language: undefined,
+    remote: undefined,
+    it: undefined,
+    page: undefined,
+  });
+  const activeFiltersBar = activeFilterChips.length
+    ? `<section class="active-filters" aria-label="${escapeHtml(t.activeFilters)}">
+  <span class="active-filters-label">${escapeHtml(t.activeFilters)}</span>
+  <div class="active-filter-list">
+    ${activeFilterChips.map((chip) => `<span class="active-filter-chip"><span class="active-filter-chip-label">${escapeHtml(chip.label)}${chip.value !== chip.label ? ':' : ''}</span>${chip.value !== chip.label ? ` ${escapeHtml(chip.value)}` : ''}<a class="active-filter-remove" href="${escapeHtml(chip.href)}" aria-label="${escapeHtml(`${t.filterRemove}: ${chip.label}${chip.value !== chip.label ? ` — ${chip.value}` : ''}`)}" title="${escapeHtml(t.filterRemove)}">✕</a></span>`).join('')}
+  </div>
+  <a class="active-filters-reset" href="${escapeHtml(resetFiltersHref)}">${escapeHtml(t.filterRemoveAll)}</a>
+</section>`
+    : '';
+
   // «Следить» submits the same form by POST: the subscription takes exactly the filters on screen.
   // The default language rides on the button, so a plain search URL stays clean.
   const following = Boolean(query) || hasActiveFilters(filters) || Boolean(type);
@@ -3256,11 +3396,13 @@ export function renderLeadsPage(data: LeadsPageData): string {
       })();
   // On phones the filters fold under one button unless some are set (see the script below).
   const activeCount = activeFilterCount(filters);
-  const filterBar = `<details class="filters" id="feed-filters"${hasActiveFilters(filters) ? ' open' : ''}><summary class="filters-toggle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${escapeHtml(t.filtersTitle)}${activeCount ? `<span class="filters-count">${activeCount}</span>` : ''}<svg class="filters-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="filter-bar">
+  const filterApplyControl = `<button class="filter-apply" type="button" onclick="document.getElementById('feed-filters')?.removeAttribute('open')">${escapeHtml(t.filterApply)}</button>`;
+  const filterBar = `${activeFiltersBar}<details class="filters" id="feed-filters"${hasActiveFilters(filters) ? ' open' : ''}><summary class="filters-toggle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${escapeHtml(t.filtersTitle)}${activeCount ? `<span class="filters-count">${activeCount}</span>` : ''}<svg class="filters-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="filter-bar">
     ${sortSelect}${directionSelect}${gradeSelect}${budgetSelect}${skillSelect}${languageSelect}
     <label class="filter-check${filters.it ? ' active' : ''}"><input type="checkbox" name="it" value="1"${filters.it ? ' checked' : ''}>${escapeHtml(t.itOnly)}</label>
     <label class="filter-check${filters.remote ? ' active' : ''}"><input type="checkbox" name="remote" value="1"${filters.remote ? ' checked' : ''}>${escapeHtml(t.remoteOnly)}</label>
-    ${hasActiveFilters(filters) ? `<a class="filter-reset" href="${escapeHtml(hrefWith({ sort: undefined, direction: undefined, grade: undefined, budget: undefined, skill: undefined, language: undefined, remote: undefined, it: undefined }))}">${escapeHtml(t.resetFilters)}</a>` : ''}
+    ${filterApplyControl}
+    ${hasActiveFilters(filters) ? `<a class="filter-reset" href="${escapeHtml(resetFiltersHref)}">${escapeHtml(t.resetFilters)}</a>` : ''}
     ${followControl}
     <a class="filter-rss" href="${escapeHtml(rssHref)}" target="_blank" rel="noopener">RSS</a>
   </div></details>

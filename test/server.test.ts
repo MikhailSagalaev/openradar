@@ -2203,6 +2203,27 @@ describe('http server', () => {
     expect(filtered).toContain('<span class="filters-count">2</span>');
   });
 
+  it('shows removable active-filter chips and preserves unrelated query state', async () => {
+    const runtime = makeRuntime({ RADAR_PUBLIC_READ: true });
+    const app = createApp(runtime);
+    const ru = await (await app.request('/?q=react&type=gig&remote=1&grade=middle', { headers: { cookie: 'openradar_lang=ru' } })).text();
+
+    expect(ru).toContain('aria-label="Активные фильтры"');
+    expect(ru).toContain('class="active-filter-chip"');
+    expect(ru).toContain('class="active-filter-remove"');
+    expect(ru).toContain('Убрать все фильтры');
+    expect(ru).toContain('class="filter-apply"');
+    // Removing «remote» keeps the search, the type tab and the grade filter.
+    expect(ru).toContain('href="/?type=gig&amp;q=react&amp;grade=middle" aria-label="Убрать фильтр: Только удалённо"');
+    // Resetting all filters still preserves the search and the type tab.
+    expect(ru).toContain('class="active-filters-reset" href="/?type=gig&amp;q=react"');
+
+    const en = await (await app.request('/?remote=1', { headers: { cookie: 'openradar_lang=en' } })).text();
+    expect(en).toContain('aria-label="Active filters"');
+    expect(en).toContain('Remove all filters');
+    expect(en).toContain('>Done</button>');
+  });
+
   it('fetches a preview only for a signed-in person and keeps the refusal reason in the log', async () => {
     const runtime = makeRuntime({ RADAR_PUBLIC_READ: true });
     const app = createApp(runtime);
