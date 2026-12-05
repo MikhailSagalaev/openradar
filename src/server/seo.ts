@@ -2209,6 +2209,18 @@ Sitemap: ${baseUrl}/sitemap.xml
 export const SITEMAP_MAX_URLS = 50_000;
 export const SITEMAP_MAX_BYTES = 50 * 1024 * 1024;
 
+/**
+ * Leads listed in the sitemap, newest first, across every weekly file.
+ *
+ * A month of the feed holds ~160 000 indexable leads. Google crawls a site
+ * without ranking history at a few thousand URLs a day, so ten times the
+ * backlog simply expires before it is fetched (measured: 948 of 164 821 after
+ * three weeks). Handing it only what it can reasonably take — the freshest
+ * 20 000 — lets the whole set be crawled instead of a random slice.
+ * 0 turns the cap off (self-hosted nodes that want the archive listed).
+ */
+export const SITEMAP_MAX_LEADS = 20_000;
+
 /** Complete date, or date plus time and a timezone. Fractional seconds are allowed. */
 export const W3C_LASTMOD = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 
@@ -2390,7 +2402,14 @@ export function assembleSitemaps(input: {
   const staticXml = renderSitemapXml(input.baseUrl, now, input.extraPaths ?? []);
   const staticLastmod = [...staticXml.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((match) => match[1] ?? '');
   const indexable = input.leads.filter((lead) => isIndexable(lead, input.env, input.policy ?? NODE_INDEX_POLICY, now.getTime()));
-  const leadFiles = buildLeadSitemaps(input.baseUrl, indexable);
+  // Newest first: the cap keeps what Google can actually crawl this month, not the archive.
+  const listed = SITEMAP_MAX_LEADS > 0
+    ? indexable
+      .slice()
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, SITEMAP_MAX_LEADS)
+    : indexable;
+  const leadFiles = buildLeadSitemaps(input.baseUrl, listed);
   const files = new Map<string, string>([['static.xml', staticXml]]);
   const entries = [{
     loc: `${input.baseUrl}/sitemaps/static.xml`,
