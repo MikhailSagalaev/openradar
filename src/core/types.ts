@@ -112,6 +112,8 @@ export interface Env {
   RADAR_GA_ID?: string;
   RADAR_GOOGLE_SITE_VERIFICATION?: string;
   RADAR_YANDEX_VERIFICATION?: string;
+  /** IndexNow key: served at /{key}.txt and signs URL submissions to Bing, Yandex, Seznam, Naver. */
+  RADAR_INDEXNOW_KEY?: string;
   /** `node` (self-hosted, no delays) or `hub` (shared network hub with tiered delays). */
   RADAR_MODE: 'node' | 'hub';
   /** Tier delays in minutes, e.g. `guest=720,member=180,active=30,core=0`. */

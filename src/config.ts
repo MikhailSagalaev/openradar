@@ -113,6 +113,9 @@ const envSchema = z.object({
   RADAR_GA_ID: optionalString,
   RADAR_GOOGLE_SITE_VERIFICATION: optionalString,
   RADAR_YANDEX_VERIFICATION: optionalString,
+  // IndexNow (Bing, Yandex, Seznam, Naver): the key is served at /{key}.txt and signs the
+  // URL submissions. A 8–128 char hex-ish string; unset turns the endpoint off.
+  RADAR_INDEXNOW_KEY: optionalString,
   RADAR_MODE: z.enum(['node', 'hub']).default('node'),
   RADAR_TIER_DELAYS: optionalString,
   RADAR_MODERATORS: optionalString,
