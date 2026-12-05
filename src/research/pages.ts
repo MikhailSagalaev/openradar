@@ -4,6 +4,7 @@
  */
 import { escapeHtml, jsonForScript } from '../core/text.ts';
 import { layout, type AuthDisplay } from '../server/ui.ts';
+import { themeStyleBlock } from '../server/theme.ts';
 import { RESEARCH_ENHANCE_HEAD, renderResearchEnhancements } from './enhance.ts';
 import { translateCity, translateSkill, translateSourceTitle, type SupportedLang } from '../server/i18n.ts';
 import { ROLE_EN, periodEn } from './pages-en.ts';
@@ -370,7 +371,7 @@ export function renderBumpChartSection(bump?: Report['bumpChart'], baseUrl = '',
 
   const STYLES = [
     { stroke: 'var(--emerald)', fill: 'var(--emerald)', width: 3.5, fontColor: 'var(--emerald)', weight: 'bold' },
-    { stroke: '#2563eb', fill: '#2563eb', width: 3.5, fontColor: '#2563eb', weight: 'bold' },
+    { stroke: 'var(--info)', fill: 'var(--info)', width: 3.5, fontColor: 'var(--info)', weight: 'bold' },
     { stroke: 'var(--ink)', fill: 'var(--ink)', width: 3, fontColor: 'var(--muted)', weight: '500' },
     { stroke: 'var(--muted)', fill: 'var(--muted)', width: 2.5, fontColor: 'var(--muted)', weight: '500' },
     { stroke: 'var(--line-strong)', fill: 'var(--line-strong)', width: 2, fontColor: 'var(--muted)', weight: '500' },
@@ -1558,34 +1559,7 @@ export function renderEmbedPage(options: { chartId: string; report: Report; base
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <style>
-    :root {
-      --bg: #ffffff;
-      --surface: #fafafa;
-      --surface-hover: #f4f4f5;
-      --ink: #09090b;
-      --muted: #71717a;
-      --line: #e4e4e7;
-      --line-strong: #d4d4d8;
-      --soft: #f4f4f5;
-      --emerald: #10b981;
-      --rose: #ef4444;
-      --blue: #2563eb;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #09090b;
-        --surface: #121215;
-        --surface-hover: #1c1c22;
-        --ink: #f4f4f5;
-        --muted: #a1a1aa;
-        --line: #27272a;
-        --line-strong: #3f3f46;
-        --soft: #18181b;
-        --emerald: #34d399;
-        --rose: #f87171;
-        --blue: #3b82f6;
-      }
-    }
+${themeStyleBlock()}
     * { box-sizing: border-box; }
     body { margin: 0; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); font-size: 13px; }
     .rs-section { margin-top: 0; }
@@ -1613,8 +1587,8 @@ export function renderEmbedPage(options: { chartId: string; report: Report; base
     .rs-transform-list { list-style: none; padding: 0; margin: 0; font-size: 12px; }
     .rs-transform-list li { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
     .rs-transform-list li:last-child { border-bottom: none; }
-    .rs-diff-down { color: var(--rose); font-weight: 600; font-family: monospace; }
-    .rs-diff-up { color: var(--emerald); font-weight: 600; font-family: monospace; }
+    .rs-diff-down { color: var(--bad-ink); font-weight: 600; font-family: monospace; }
+    .rs-diff-up { color: var(--ok-ink); font-weight: 600; font-family: monospace; }
     .rs-bump-box { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--bg); overflow-x: auto; }
     .rs-bump-svg { width: 100%; height: auto; display: block; }
     .bump-spline { transition: d 0.45s cubic-bezier(0.4, 0, 0.2, 1); }

@@ -215,7 +215,8 @@ export function applyRules(
   // hasWorkOfferSignals() alone lets it through when the skills list is non-empty, which is
   // most self-promotions. A hiring board is different — its posts are vacancies by definition.
   const isHiringBoard = source.kind === 'hh' || source.kind === 'ats' || source.kind === 'adzuna'
-    || source.kind === 'arbeitnow' || source.kind === 'trudvsem' || source.kind === 'remotive';
+    || source.kind === 'arbeitnow' || source.kind === 'trudvsem' || source.kind === 'remotive'
+    || source.kind === 'remoteok';
   if (!isHiringBoard && reasons.length === 0 && isSelfPromotion(`${lead.title}\n${lead.text}`)) {
     reasons.push('spam:SELF_PROMOTION');
   }

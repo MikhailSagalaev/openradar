@@ -1,6 +1,6 @@
 {
   "name": "radar",
-  "version": "0.91.2",
+  "version": "0.91.3",
   "private": true,
   "description": "Self-hosted lead pipeline for public order sources",
   "license": "AGPL-3.0-only",
@@ -28,6 +28,7 @@
     "test:watch": "vitest",
     "test:python": "node scripts/test-python-sdk.mjs",
     "pack:extension": "node scripts/pack-extension.js",
+    "sync:extension": "node scripts/sync-extension-theme.mjs",
     "new:connector": "tsx src/cli/index.ts new-connector",
     "init:env": "node scripts/init-env.mjs",
     "publish:feed": "node --experimental-transform-types scripts/publish-listing-feed.mjs",

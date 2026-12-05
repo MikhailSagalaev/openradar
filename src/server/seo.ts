@@ -2190,17 +2190,42 @@ REST API отвечает без аутентификации. Гость вид
 export function renderRobotsTxt(baseUrl: string): string {
   // The sources list and source pages are public (the index of boards with daily counts);
   // operator-only routes stay out of the index.
-  return `User-agent: *
-Allow: /
-Disallow: /sources/new
+  //
+  // AI answer engines are named explicitly: the wildcard already allows them, but an explicit
+  // group is what their operators audit, and Google-Extended governs Gemini/Gemma training use.
+  // Being citable is the point of this site, so nothing here is disallowed for AI crawlers.
+  const privateRoutes = `Disallow: /sources/new
 Disallow: /sources/catalog
 Disallow: /sources/*/edit
 Disallow: /api
 Disallow: /admin
 Disallow: /me
 Disallow: /login
-Disallow: /submit
+Disallow: /submit`;
+  const aiAgents = [
+    'GPTBot',
+    'OAI-SearchBot',
+    'ChatGPT-User',
+    'PerplexityBot',
+    'Perplexity-User',
+    'ClaudeBot',
+    'Claude-User',
+    'Claude-SearchBot',
+    'anthropic-ai',
+    'Google-Extended',
+    'Applebot-Extended',
+    'CCBot',
+    'Amazonbot',
+    'Meta-ExternalAgent',
+    'YandexAdditional',
+  ];
+  return `User-agent: *
+Allow: /
+${privateRoutes}
 
+${aiAgents.map((agent) => `User-agent: ${agent}\nAllow: /\n${privateRoutes}`).join('\n\n')}
+
+# Agent discovery: /llms.txt lists the feed, the open dataset and the MCP endpoint.
 Sitemap: ${baseUrl}/sitemap.xml
 `;
 }
