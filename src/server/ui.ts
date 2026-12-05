@@ -13,6 +13,7 @@ import type { AccessPolicy } from '../core/access.ts';
 import { DEFAULT_TTL_ENV, isIndexable, NODE_INDEX_POLICY, type TtlEnv } from '../core/indexable.ts';
 import { atsCompaniesFromConfig, employerLabel, statedDeadline } from '../core/lead-quality.ts';
 import { buildJobPosting } from './jobposting.ts';
+import { buildGigDemand } from './gigdemand.ts';
 import { explainLead } from '../core/explain.ts';
 import { BROKEN_AFTER, sourceState, type SourceState } from '../core/source-health.ts';
 import { feedQuery, type SubscriptionRecord } from '../core/subscriptions.ts';
@@ -4145,6 +4146,15 @@ ${renderSimilarLinks(similar, lang)}`;
       source,
     })
     : undefined;
+  // Freelance orders have no JobPosting twin: schema.org Demand says what a client wants,
+  // for how much and where. Only the same indexable cards carry it, so the markup cannot
+  // outlive the page.
+  const demand = indexable
+    ? buildGigDemand(lead, {
+      baseUrl: publicBaseUrl,
+      title: leadTitle(lead) || lead.title,
+    })
+    : undefined;
   const headExtra = `
 <meta name="description" content="${escapeHtml(cleanText)}">
 ${publicBaseUrl ? `<link rel="canonical" href="${escapeHtml(publicBaseUrl)}/leads/${escapeHtml(lead.id)}">` : ''}
@@ -4155,7 +4165,7 @@ ${indexable ? '' : '<meta name="robots" content="noindex">'}
 ${publicBaseUrl ? `<meta property="og:url" content="${escapeHtml(publicBaseUrl)}/leads/${escapeHtml(lead.id)}">` : ''}
 <meta name="twitter:title" content="${escapeHtml(leadTitle(lead))}">
 <meta name="twitter:description" content="${escapeHtml(cleanText)}">
-${posting ? `<script type="application/ld+json">\n${jsonForScript(posting)}\n</script>` : ''}`;
+${posting ? `<script type="application/ld+json">\n${jsonForScript(posting)}\n</script>` : ''}${demand ? `<script type="application/ld+json">\n${jsonForScript(demand)}\n</script>` : ''}`;
 
   return layout({
     title: leadTitle(lead),
