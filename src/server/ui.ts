@@ -2970,6 +2970,28 @@ export function leadTitle(lead: Lead): string {
   return title || 'Без заголовка';
 }
 
+/**
+ * The page title for search results.
+ *
+ * 51 597 active leads share a generic title with five or more others («Менеджер по продажам»
+ * alone: 3 098), so «… · openradar» reads as a duplicate page to a crawler and competes with
+ * itself in the index. The employer and the city disambiguate the same way they do in a job
+ * board's own listing — appended only when the post carries them, never as a placeholder.
+ */
+export function leadSeoTitle(lead: Lead): string {
+  const base = leadTitle(lead);
+  const city = lead.city?.trim();
+  const place = city && !/^(?:online|онлайн|remote|удал[её]нн?(?:о|ая)?|удаленка|anywhere|worldwide|global)$/i.test(city)
+    ? city.slice(0, 40)
+    : undefined;
+  const parts = [base];
+  const company = lead.company?.trim();
+  if (company && company.length >= 2 && company !== 'openradar') parts.push(company.slice(0, 50));
+  if (place && !parts.some((part) => part.toLowerCase() === place.toLowerCase())) parts.push(place);
+  const title = parts.join(' — ');
+  return title.length > 120 ? base : title;
+}
+
 /** The day counter counts up to this many leads; above it the page says «5 000+». */
 export const FOUND_TODAY_CAP = 5000;
 
@@ -4168,7 +4190,7 @@ ${publicBaseUrl ? `<meta property="og:url" content="${escapeHtml(publicBaseUrl)}
 ${posting ? `<script type="application/ld+json">\n${jsonForScript(posting)}\n</script>` : ''}${demand ? `<script type="application/ld+json">\n${jsonForScript(demand)}\n</script>` : ''}`;
 
   return layout({
-    title: leadTitle(lead),
+    title: indexable ? leadSeoTitle(lead) : leadTitle(lead),
     version,
     active: 'leads',
     body,
