@@ -4356,7 +4356,7 @@ function renderPublicSources(data: SourcesPageData, health: SourceHealth[]): str
   return layout({ title: t.navSources, version: data.version, active: 'sources', body, auth: data.auth, lang, head: `<meta name="description" content="${escapeHtml(ru
     ? `Площадки, с которых openradar собирает заказы и вакансии: ${sorted.length} источников, ${total} новых публикаций за сутки. Открытые ленты бирж и узлы участников.`
     : `The boards openradar reads: ${sorted.length} sources, ${total} new posts in the last 24 hours. Open board feeds and participant nodes.`)}">
-<link rel="canonical" href="/sources">` });
+<link rel="canonical" href="${escapeHtml(`${publicBaseUrl ?? ''}/sources`)}">` });
 }
 
 /** Russian-language boards; the rest of the boards are foreign. */
