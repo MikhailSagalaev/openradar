@@ -1,4 +1,4 @@
-import { hasWorkOfferSignals, SERVICE_OFFER } from './quality.ts';
+import { hasWorkOfferSignals, isSelfPromotion, SERVICE_OFFER } from './quality.ts';
 import { budgetUsd } from './salary.ts';
 import { extractSkills, normalizeForMatch } from './text.ts';
 import type { LeadStatus, SourceRecord } from './types.ts';
@@ -140,6 +140,8 @@ export function auditSpamReasons(title: string, text: string): string[] {
   for (const { reason, pattern } of AUDIT_2026_11_PATTERNS) {
     if (pattern.test(haystack)) reasons.push(reason);
   }
+  // Résumés are a predicate, not a regex: the client-order exception needs its own test.
+  if (isSelfPromotion(haystack)) reasons.push('spam:SELF_PROMOTION');
   return reasons;
 }
 

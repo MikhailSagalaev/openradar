@@ -94,10 +94,15 @@ const HIRING = /#ищу|#ваканси|нов(?:ая|ые)\s*ваканси|(?:
  * participant stream is mostly this — freelancers saying «я монтажёр, пишите», which is
  * a résumé, not a client's order.
  */
-const SELF_PROMOTION = /(?:^|\n)\s*#(?:помогу|ищуработуонлайн|резюме|resume|cv)(?![\p{L}\d_])|(?:^|[^\p{L}])(?:меня\s+зовут|мо[её]\s+имя)\s+[А-ЯЁA-Z][а-яёa-z]{2,}|(?:^|[^\p{L}])(?:предлагаю|оказываю|окажу)\s+(?:свои\s+)?(?:услуги|помощь)|(?:^|[^\p{L}])мо[её]\s+портфолио|(?:^|[^\p{L}])(?:ищу|ищем|рассмотрю)\s+(?:[а-яё]+\s+){0,3}(?:работу|подработку|заказы|заказчиков|вакансию|позици[юи]|предложения)/iu;
+export const SELF_PROMOTION = /(?:^|\n)\s*#(?:помогу|ищуработуонлайн|резюме|resume|cv)(?![\p{L}\d_])|(?:^|[^\p{L}])(?:меня\s+зовут|мо[её]\s+имя)\s+[А-ЯЁA-Z][а-яёa-z]{2,}|(?:^|[^\p{L}])(?:предлагаю|оказываю|окажу)\s+(?:свои\s+)?(?:услуги|помощь)|(?:^|[^\p{L}])мо[её]\s+портфолио|(?:^|[^\p{L}])(?:ищу|ищем|рассмотрю)\s+(?:[а-яё]+\s+){0,3}(?:работу|подработку|заказы|заказчиков|вакансию|позици[юи]|предложения)/iu;
 
 /** A post that asks for a contractor, overriding SELF_PROMOTION's bio-style opening. */
-const CLIENT_ORDER = /(?:^|[^\p{L}])(?:ищем|ищу|требу[ею]тся|нуж[её]н|нужна|нужны|нанимаем|приглашаем)\s+(?:срочно\s+)?(?:[а-яё]+\s+){0,2}(?:исполнител|подрядчик|специалист|разработчик|дизайнер|монтаж|копирайтер|маркетолог|таргетолог|менеджер|ассистент)|(?:^|[^\p{L}])(?:бюджет|оплата|за\s+проект|за\s+ролик)\s*[:—–-]?\s*[\d$€₽]/iu;
+export const CLIENT_ORDER = /(?:^|[^\p{L}])(?:ищем|ищу|требу[ею]тся|нуж[её]н|нужна|нужны|нанимаем|приглашаем)\s+(?:срочно\s+)?(?:[а-яё]+\s+){0,2}(?:исполнител|подрядчик|специалист|разработчик|дизайнер|монтаж|копирайтер|маркетолог|таргетолог|менеджер|ассистент)|(?:^|[^\p{L}])(?:бюджет|оплата|за\s+проект|за\s+ролик)\s*[:—–-]?\s*[\d$€₽]/iu;
+
+/** The résumé test as one predicate, so ingest and the refilter pass agree on it. */
+export function isSelfPromotion(text: string): boolean {
+  return SELF_PROMOTION.test(text) && !CLIENT_ORDER.test(text);
+}
 
 
 /** A title phrased as a question or a lesson is an article, unless the post asks for work. */
@@ -196,7 +201,7 @@ export function hasWorkOfferSignals(lead: Pick<QualityInput, 'title' | 'text' | 
   // «Меня зовут Влада, я SMM-специалист» is a résumé; «Ищем монтажёра, 400 р за ролик» is an order
   // even when the same channel tags both #помогу. The client-order test is specific on purpose:
   // a bare #ищу tag sits on résumés too, so it must not excuse one.
-  if (SELF_PROMOTION.test(head) && !CLIENT_ORDER.test(head)) return false;
+  if (isSelfPromotion(head)) return false;
   const vacancySignals = distinctMatches(head, VACANCY_SIGNALS);
   const isPromoOrEditorial = EDITORIAL_TITLE.test(lead.title.trim()) || distinctMatches(head, CHANNEL_CONTENT) > 0;
   if (isPromoOrEditorial) {
