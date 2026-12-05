@@ -2996,6 +2996,30 @@ export function leadSeoTitle(lead: Lead): string {
 export const FOUND_TODAY_CAP = 5000;
 
 /**
+ * The text a search snippet and a social preview are built from.
+ *
+ * Aggregated posts open with their source's own labels — «**NL** Компания: Carglass Город:
+ * Gent» — so the first 160 characters described the board's markup instead of the vacancy.
+ * Those label runs are dropped from the head, markdown emphasis is flattened, and a text
+ * that is nothing but labels falls back to the title-and-type line the caller already has.
+ */
+export function cleanLeadDescription(text: string): string {
+  // Metadata labels («Компания:», «Город:», «Формат:») say nothing to a reader: the values
+  // stay, the label goes. `\b` is ASCII-only in JS and never fires before Cyrillic, so the
+  // boundary is an explicit separator run; the label may also open the string after markdown
+  // emphasis was stripped («**NL** Компания: …»).
+  const LABELS = 'Компания|Город|Регион|Работодатель|Формат(?:\\s+работы)?|Локация|Занятость|Опыт(?:\\s+работы)?|Создана|Company|City|Location|Salary|Type|Format';
+  const label = new RegExp(`(^|[\\s|·•—–,;|]+)(?:${LABELS})\\s*:\\s*`, 'giu');
+  return (text || '')
+    // Markdown emphasis: `**X**` and `_X_` keep their words, lose their markers.
+    .replace(/\*\*|__/g, '')
+    .replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, '$1$2')
+    .replace(label, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * The grey line under a lead title: type, source, category, place, pay, age. Shared by the feed
  * and the SEO pages so both show the same thing; an absurd salary (salaryLooksWrong) is left out.
  */
@@ -4149,7 +4173,7 @@ ${cautionBanner}
 ${renderSimilarLinks(similar, lang)}`;
 
   const textWithoutTags = (lead.text || '').replace(/^(?:\s*#[\wа-яё_-]+)+/giu, '').trim();
-  const cleanText = textWithoutTags.replace(/\s+/g, ' ').trim().slice(0, 160);
+  const cleanText = cleanLeadDescription(textWithoutTags).slice(0, 160);
   // Closed and expired leads stay readable by link and leave the index. The same
   // isIndexable decision drops JobPosting, so the markup cannot outlive the page.
   const ttlEnv = data.indexEnv ?? DEFAULT_TTL_ENV;

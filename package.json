@@ -1,6 +1,6 @@
 {
   "name": "radar",
-  "version": "0.91.11",
+  "version": "0.91.12",
   "private": true,
   "description": "Self-hosted lead pipeline for public order sources",
   "license": "AGPL-3.0-only",
