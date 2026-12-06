@@ -150,6 +150,11 @@ export interface Env {
    * `0` turns the quality gate off. Closed and expired leads stay out either way.
    */
   RADAR_INDEXABLE_MIN_QUALITY: number;
+  /**
+   * Fewer characters of body text than this and the post is a headline, not a page:
+   * it leaves the index and the sitemap. `0` turns the floor off.
+   */
+  RADAR_INDEXABLE_MIN_TEXT: number;
   RADAR_FEED_RATE_PER_MIN: number;
   RADAR_RSS_RATE_PER_MIN: number;
   RADAR_DELTA_RATE_PER_MIN: number;

@@ -1343,11 +1343,12 @@ export class PostgresStore implements Store {
       params.push(options.createdBefore);
       where.push(`l.created_at <= $${params.length}::timestamptz`);
     }
-    // Quality columns only. The post body stays in the table: char length is not required,
-    // and last_seen is not an edit time.
+    // Quality columns only. The post body stays in the table: only its collapsed length
+    // crosses the wire, which is what the substance floor measures, and last_seen is not an edit time.
     const res = await this.webQuery(
       `SELECT l.id, l.created_at, l.type, l.state, l.status, l.score,
               l.company, l.author, l.budget, l.skills_json, l.city, l.is_remote, l.workplace_type,
+              length(btrim(regexp_replace(coalesce(l.text, ''), '\\s+', ' ', 'g'))) AS text_length,
               s.kind AS source_kind,
               CASE WHEN s.kind = 'ats' THEN s.config_json->'companies' ELSE NULL END AS ats_companies
          FROM leads l
@@ -1372,6 +1373,7 @@ export class PostgresStore implements Store {
       workplaceType: r.workplace_type ? String(r.workplace_type) : undefined,
       sourceKind: r.source_kind ? String(r.source_kind) : undefined,
       atsCompanies: parseJsonArray(r.ats_companies).filter((item): item is string => typeof item === 'string'),
+      textLength: r.text_length !== null && r.text_length !== undefined ? Number(r.text_length) : undefined,
     }));
   }
 

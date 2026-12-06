@@ -222,7 +222,7 @@ describe('SEO catalog pages', () => {
       source: undefined,
       version: 'test',
       auth: undefined,
-      indexEnv: { ...DEFAULT_TTL_ENV, RADAR_INDEXABLE_MIN_QUALITY: 0 },
+      indexEnv: { ...DEFAULT_TTL_ENV, RADAR_INDEXABLE_MIN_QUALITY: 0, RADAR_INDEXABLE_MIN_TEXT: 0 },
     });
     expect(html).toContain('"@type": "JobPosting"');
     expect(html).not.toContain('"employmentType"');

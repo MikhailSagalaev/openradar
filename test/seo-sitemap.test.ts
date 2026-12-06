@@ -24,11 +24,11 @@ import { makeSource, makeTestRuntime } from './helpers.ts';
 
 /**
  * These cases check closed posts, expiry, the guest delay and JobPosting location rules.
- * The shared fixture has an employer and a city only, two signals, under the default of 3.
- * The gate is off here so that shortfall does not hide the rule under test.
- * The default itself is asserted in lead-quality.test.ts.
+ * The shared fixture has an employer and a city only, two signals, under the default of 3,
+ * and a one-line body, under the text floor. Both gates are off here so that neither
+ * shortfall hides the rule under test. The defaults are asserted in lead-quality.test.ts.
  */
-const env: TtlEnv = { ...DEFAULT_TTL_ENV, RADAR_INDEXABLE_MIN_QUALITY: 0 };
+const env: TtlEnv = { ...DEFAULT_TTL_ENV, RADAR_INDEXABLE_MIN_QUALITY: 0, RADAR_INDEXABLE_MIN_TEXT: 0 };
 /** Same gate-off env: a missing employer must stay `no-organization`, not `not-indexable`. */
 const postingEnv: TtlEnv = env;
 const NOW = Date.parse('2026-11-16T12:00:00.000Z');
@@ -38,7 +38,9 @@ function lead(id: string, over: Partial<Lead> = {}): Lead {
     id,
     sourceId: 'source-1',
     title: `Заказ ${id}`,
-    text: `Текст ${id}`,
+    text: `Заказ ${id}: нужен подрядчик на проект. Задачи — спроектировать решение, собрать его `
+      + 'по частям и передать с короткой инструкцией. Сроки и формат общения обсуждаются в чате, '
+      + 'оплата по факту закрытого этапа. В отклике нужны примеры похожих задач и оценка по времени.',
     fingerprint: `fp-${id}`,
     titleKey: `key-${id}`,
     status: 'new',
@@ -211,7 +213,7 @@ describe('sitemap index', () => {
   });
 
   it('treats an employer written only in the text or in facts the same on the page, the sitemap, and JSON-LD', async () => {
-    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_TIER_DELAYS: 'guest=0', RADAR_ADMIN_TOKEN: 'secret' });
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_TIER_DELAYS: 'guest=0', RADAR_ADMIN_TOKEN: 'secret', RADAR_INDEXABLE_MIN_TEXT: 0 });
     const source = await runtime.store.createSource({ kind: 'rss', title: 'Лента', config: {} });
     const old = new Date(Date.now() - 2 * 86_400_000).toISOString();
     const bare = {

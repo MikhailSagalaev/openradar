@@ -25,6 +25,13 @@ export const QUALITY_POINTS = 4;
  */
 export const DEFAULT_INDEXABLE_MIN_QUALITY = 2;
 
+/**
+ * Body characters a lead needs before it is a page rather than a headline.
+ * See `indexableMinText`: the quality gate asks whether a post is real, this one
+ * asks whether there is anything to read. `0` turns the floor off.
+ */
+export const DEFAULT_INDEXABLE_MIN_TEXT = 200;
+
 const PLACEHOLDER_NAME =
   /^(?:unknown|n\/?a|none|null|undefined|openradar|confidential|не\s*указан(?:о|а)?|неизвестно|нет(?:\s+данных)?|—|–|-|\.+)$/i;
 
