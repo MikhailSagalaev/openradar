@@ -1221,13 +1221,14 @@ export function createApp(runtime: Runtime): Hono {
 
   app.notFound(async (c) => {
     const p = c.req.path;
-    const wantsJson = p.startsWith('/api') || p.startsWith('/v2') || p === '/mcp' || !c.req.header('accept')?.includes('text/html');
     // A trailing slash is the usual way an outside link to a real page goes wrong: /catalog/
     // answered 404 while /catalog works, so the visitor and the crawler both hit a dead end.
-    // Send it to the canonical path once instead of reporting the page as missing.
-    if (!wantsJson && p.length > 1 && p.endsWith('/')) {
+    // The redirect is decided before the JSON branch: a crawler or curl sends Accept: */*,
+    // never text/html, so it used to fall into the JSON 404 and never saw the redirect.
+    if (p.length > 1 && p.endsWith('/')) {
       return c.redirect(`${p.replace(/\/+$/, '')}${new URL(c.req.url).search}`, 301);
     }
+    const wantsJson = p.startsWith('/api') || p.startsWith('/v2') || p === '/mcp' || !c.req.header('accept')?.includes('text/html');
     if (wantsJson) return c.json({ error: 'not_found' }, 404);
     return c.html(renderNotFound(VERSION, resolveLang(c), await getAuthDisplay(c, runtime)), 404);
   });
