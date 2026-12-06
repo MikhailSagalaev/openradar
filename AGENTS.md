@@ -71,3 +71,26 @@ CI runs that suite twice: against `pgvector/pgvector:pg18-trixie` (no `pg_search
 - **Respect `robots.txt`:** Check `src/net/robots.ts` and `docs/SOURCES_ROBOTS.md`. Never bypass logins, CAPTCHAs, or paywalls.
 - **Keep contacts in the post:** Adapters pass the text and contacts as published; tier-based contact redaction for guests is enforced centrally by the server projection (`toPublicLead`).
 - **Scaffolding a new source:** Run `pnpm new:connector <slug>` and follow `docs/PLUGINS.md`.
+
+## 5. Remotes, releases and production
+
+There are two GitHub remotes with **different histories**. Only one of them deploys:
+
+| Remote | Repository | Role |
+| --- | --- | --- |
+| `origin` | `MikhailSagalaev/radar-oss` (private) | Code, PRs and experiments. A tag here deploys nothing. |
+| `public` | `MikhailSagalaev/openradar` (public) | The release repository. `public/main` and `vX.Y.Z` tags here are what production follows. |
+
+Do not expect a push to `origin/main` or a tag on `origin` to reach the site: the server clones `openradar.git`, and `.github/workflows/release.yml` only runs for `github.repository == 'MikhailSagalaev/openradar'`.
+
+Production is pull-based. `scripts/autodeploy.sh` runs from cron every five minutes on the server: it fetches tags from the server's `origin` (the public repository) and picks the **highest `vX.Y.Z` tag**, not the tip of `main`. `.deploy-pin` overrides that choice for rollbacks. `deploy-server.sh` then checks out the tag, verifies that `package.json`, `src/version.ts` and `server.json` all declare that exact version, builds the image locally with `docker compose build`, applies migrations and restarts the service. A failed deploy is recorded in `.failed-tag` and is not retried until a newer tag appears or the script is run with `--force`.
+
+Release checklist:
+
+1. Work from an up-to-date `public/main` (or a clean worktree based on it) — `origin/main` is not a reliable base.
+2. Bump all three version files together (`scripts/check-version.js`).
+3. Run `pnpm verify` before committing.
+4. Push the commit to `public/main` and create the matching `vX.Y.Z` tag **on `public`**. Pushing a tag to `origin` is harmless but misleading.
+5. Watch `/health` and `.deployed-tag`; autodeploy applies the tag within five minutes.
+
+`public/main` protects the required `test` check and code-owner review for administrators as well (`enforce_admins`). Use a pull request for releases, not a direct push.
