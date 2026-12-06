@@ -120,7 +120,7 @@ import {
 } from './seo.ts';
 import { isValidIndexNowKey } from '../net/indexnow.ts';
 import { renderApiCatalog, renderOpenApi } from './openapi.ts';
-import { liveDataset, liveReport, monthSnapshot } from '../research/service.ts';
+import { datasetCsvSample, liveDataset, liveReport, monthSnapshot } from '../research/service.ts';
 import { renderAcademicPaperLatex, renderEmbedPage, renderMethodologyPage, renderReportPage, renderRolePage } from '../research/pages.ts';
 import { extractPreviewFromHtml, validateSubmissionUrl } from './preview.ts';
 import { renderLogo, LOGO_SVG, LOGO_ASSET_PATH, FAVICON_SVG } from './logo.ts';
@@ -4138,7 +4138,11 @@ ${jsonForScript({
     const { csv, coverage } = await liveDataset(runtime.store, new Date(), { useModel: runtime.env.RADAR_EXTRACT_APPLY });
     countResearch(c, runtime, 'dataset.csv');
     c.header('Vary', 'Accept-Encoding');
-    return c.body(csv, 200, {
+    // The full file is about 46 MB. A reader that asks for fewer rows gets the newest ones:
+    // an agent or a crawler can fetch and quote that, while the archive stays available.
+    const sample = Math.floor(Number(c.req.query('limit')) || 0);
+    const body = sample > 0 ? datasetCsvSample(csv, Math.min(sample, 50_000)) : csv;
+    return c.body(body, 200, {
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': 'attachment; filename="openradar-dataset.csv"',
       'access-control-allow-origin': '*',
