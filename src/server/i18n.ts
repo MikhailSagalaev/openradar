@@ -115,6 +115,7 @@ export interface Translations {
   protocolLink: string;
   // Feed intro for guests
   heroTitle: string;
+  feedHeading: string;
   heroText: string;
   heroSignIn: string;
   heroSignInHint: string;
@@ -333,6 +334,7 @@ export const RU: Translations = {
   guideLink: 'Как пользоваться',
   protocolLink: 'API и протокол',
   heroTitle: 'Свежие заказы и вакансии в IT, digital и креативе',
+  feedHeading: 'Свежие заказы и вакансии',
   heroText: 'openradar собирает IT-вакансии, digital и креативные заказы с бирж, карьерных сайтов и Telegram-каналов в одну ленту. Без платных откликов: контакты в посте, вы пишете заказчику напрямую. Код открыт, ленту пополняют сами участники.',
   heroSignIn: 'Войти через GitHub',
   heroSignInHint: 'меньше задержка, видны контакты',
@@ -547,6 +549,7 @@ export const EN: Translations = {
   guideLink: 'Getting started',
   protocolLink: 'API and protocol',
   heroTitle: 'Fresh IT, digital & creative gigs and jobs',
+  feedHeading: 'Fresh gigs and jobs',
   heroText: 'openradar collects IT jobs and digital/creative freelance orders from boards, career sites and Telegram channels into one feed. No paid responses: contacts stay in the post and you write to the client directly. The code is open and the feed is filled by its participants.',
   heroSignIn: 'Sign in with GitHub',
   heroSignInHint: 'shorter delay, contacts visible',

@@ -3542,6 +3542,7 @@ export function renderLeadsPage(data: LeadsPageData): string {
   const body = `
 ${intro}
 ${intentPrompt}
+<h1 class="page-title">${escapeHtml(t.feedHeading)}</h1>
 <div class="search-hero">
   <div class="type-tabs">${tabs}</div>
   <p class="feed-meta">${feedMeta}</p>
