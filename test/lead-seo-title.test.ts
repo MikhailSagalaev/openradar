@@ -42,9 +42,13 @@ describe('leadSeoTitle', () => {
     expect(leadSeoTitle(lead({ company: 'openradar' }))).toBe('Менеджер по продажам');
   });
 
-  it('falls back to the plain title when the suffix would make it too long', () => {
+  it('trims a long title to the snippet budget instead of dropping the qualifiers', () => {
     const long = 'Очень длинное описание вакансии которое само по себе уже занимает почти весь лимит поискового заголовка';
-    expect(leadSeoTitle(lead({ title: long, company: 'Компания С Длинным Названием', city: 'Санкт-Петербург' }))).toBe(long);
+    const title = leadSeoTitle(lead({ title: long, company: 'Компания С Длинным Названием', city: 'Санкт-Петербург' }));
+    // The caller appends « · openradar», so the title itself has to fit the snippet budget.
+    expect(title.length).toBeLessThanOrEqual(55);
+    expect(title).not.toMatch(/[\s—–\-,.;:]$/u);
+    expect(long.startsWith(title)).toBe(true);
   });
 
   it('keeps the base title unchanged for callers that do not need disambiguation', () => {
