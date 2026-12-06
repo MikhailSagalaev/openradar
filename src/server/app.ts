@@ -1221,14 +1221,16 @@ export function createApp(runtime: Runtime): Hono {
 
   app.notFound(async (c) => {
     const p = c.req.path;
+    const jsonPath = p.startsWith('/api') || p.startsWith('/v2') || p === '/mcp';
     // A trailing slash is the usual way an outside link to a real page goes wrong: /catalog/
-    // answered 404 while /catalog works, so the visitor and the crawler both hit a dead end.
-    // The redirect is decided before the JSON branch: a crawler or curl sends Accept: */*,
-    // never text/html, so it used to fall into the JSON 404 and never saw the redirect.
-    if (p.length > 1 && p.endsWith('/')) {
+    // answered 404 while /catalog works, so both the visitor and the crawler hit a dead end.
+    // The redirect comes before the Accept check: a crawler or curl sends Accept: */*, never
+    // text/html, so an HTML-only redirect never fired. API paths keep their JSON 404 — an
+    // endpoint has no trailing-slash twin to find.
+    if (!jsonPath && p.length > 1 && p.endsWith('/')) {
       return c.redirect(`${p.replace(/\/+$/, '')}${new URL(c.req.url).search}`, 301);
     }
-    const wantsJson = p.startsWith('/api') || p.startsWith('/v2') || p === '/mcp' || !c.req.header('accept')?.includes('text/html');
+    const wantsJson = jsonPath || !c.req.header('accept')?.includes('text/html');
     if (wantsJson) return c.json({ error: 'not_found' }, 404);
     return c.html(renderNotFound(VERSION, resolveLang(c), await getAuthDisplay(c, runtime)), 404);
   });
