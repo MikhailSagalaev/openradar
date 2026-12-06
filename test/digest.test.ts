@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Lead } from '../src/core/types.ts';
 import { MemoryStore } from '../src/store/memory.ts';
 import {
@@ -153,10 +156,23 @@ describe('digest selection', () => {
 
 describe('digest watermark', () => {
   const store = new MemoryStore();
+  let tempDir: string;
+  let stateFile: string;
+
+  beforeAll(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), 'radar-digest-watermark-'));
+    stateFile = join(tempDir, 'digest-state.json');
+  });
+
+  afterAll(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+    await store.close();
+  });
 
   it('first tick only sets the baseline', async () => {
-    const summary = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse });
+    const summary = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse, stateFile });
     expect(summary).toEqual({ sent: false, leads: 0, skipped: 'not_due' });
+    expect(JSON.parse(await readFile(stateFile, 'utf8'))).toHaveProperty('lastDigestAt');
   });
 
   it('a failed send keeps the window for the next tick', async () => {
@@ -168,6 +184,7 @@ describe('digest watermark', () => {
       env,
       logger,
       fetchImpl: async () => new Response('', { status: 500 }),
+      stateFile,
     });
     expect(summary.skipped).toBe('send_failed');
     expect(summary.leads).toBe(1);
@@ -184,6 +201,7 @@ describe('digest watermark', () => {
         bodies.push(JSON.parse(String((init as RequestInit).body ?? '{}')) as Record<string, unknown>);
         return okResponse();
       },
+      stateFile,
     });
     expect(summary.sent).toBe(true);
     expect(summary.leads).toBe(1);
@@ -201,12 +219,26 @@ describe('digest watermark', () => {
 
   it('an empty window advances the watermark too', async () => {
     vi.setSystemTime(new Date('2026-11-01T14:00:00Z'));
-    const summary = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse });
+    const summary = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse, stateFile });
     expect(summary.skipped).toBe('nothing_new');
     // Still inside the next interval: not due, so the empty window was consumed.
-    const again = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse });
+    const again = await runDigestIfDue({ store, env, logger, fetchImpl: okResponse, stateFile });
     expect(again.skipped).toBe('not_due');
-    await store.close();
+  });
+
+  it('a restart resumes the interval from the saved watermark', async () => {
+    // A fresh state-file path simulates a new process: nothing is kept in memory.
+    const restartedDir = await mkdtemp(join(tmpdir(), 'radar-digest-restart-'));
+    const restartedFile = join(restartedDir, 'digest-state.json');
+    const restartedStore = new MemoryStore();
+    await writeFile(restartedFile, JSON.stringify({ lastDigestAt: Date.parse('2026-11-01T00:00:00Z') }), 'utf8');
+    await restartedStore.insertLead(makeLead('restart-lead', '2026-11-01T06:30:00Z'));
+    vi.setSystemTime(new Date('2026-11-01T07:00:00Z'));
+
+    const summary = await runDigestIfDue({ store: restartedStore, env, logger, fetchImpl: okResponse, stateFile: restartedFile });
+    expect(summary).toEqual({ sent: true, leads: 1, messages: 1 });
+    await restartedStore.close();
+    await rm(restartedDir, { recursive: true, force: true });
   });
 });
 
@@ -227,5 +259,19 @@ describe('manual digest', () => {
       6,
     );
     expect(summary.skipped).toBe('not_configured');
+  });
+
+  it('a manual send delays the next scheduled round', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'radar-digest-manual-'));
+    const stateFile = join(dir, 'digest-state.json');
+    const store = new MemoryStore();
+    await store.insertLead(makeLead('manual-2', '2026-11-01T00:00:00Z', { score: 90 }));
+    const deps = { store, env, logger, fetchImpl: okResponse, stateFile };
+
+    expect((await sendDigestNow(deps, 6)).sent).toBe(true);
+    const automatic = await runDigestIfDue(deps);
+    expect(automatic.skipped).toBe('not_due');
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
   });
 });
