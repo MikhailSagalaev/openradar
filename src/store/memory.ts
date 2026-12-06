@@ -285,7 +285,7 @@ export class MemoryStore implements Store {
     return [...this.leads.values()].filter((l) => l.companyKey && l.type === 'job' && (l.state ?? 'active') === 'active' && l.status !== 'rejected');
   }
 
-  async listEmployers(options: { limit: number; minPosts: number; query?: string }): Promise<EmployerSummary[]> {
+  async listEmployers(options: { limit: number; minPosts: number; query?: string; offset?: number }): Promise<EmployerSummary[]> {
     const groups = new Map<string, Lead[]>();
     for (const lead of this.openVacancies()) {
       const list = groups.get(lead.companyKey!);
@@ -293,6 +293,7 @@ export class MemoryStore implements Store {
       else groups.set(lead.companyKey!, [lead]);
     }
     const wanted = options.query?.toLowerCase();
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
     return [...groups.entries()]
       .filter(([, leads]) => leads.length >= options.minPosts && (!wanted || leads.some((l) => l.company?.toLowerCase().includes(wanted))))
       .map(([key, leads]) => ({
@@ -302,7 +303,7 @@ export class MemoryStore implements Store {
         lastAt: leads.map((l) => l.createdAt).sort().at(-1)!,
       }))
       .sort((a, b) => b.active - a.active || a.key.localeCompare(b.key))
-      .slice(0, options.limit);
+      .slice(offset, offset + options.limit);
   }
 
   async listEmployerLeads(key: string, limit: number): Promise<Lead[]> {

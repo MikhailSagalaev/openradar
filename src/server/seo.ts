@@ -1710,6 +1710,10 @@ export function employerPath(key: string): string {
   return `/employers/${encodeURIComponent(key)}`;
 }
 
+/** Rows on one page of /employers. The sitemap lists 14 000 employer pages; without paging the
+ *  listing linked only the first 300, so the rest were reachable by crawlers alone. */
+export const EMPLOYERS_PER_PAGE = 300;
+
 export function renderEmployersPage(options: {
   baseUrl: string;
   version: string;
@@ -1717,11 +1721,19 @@ export function renderEmployersPage(options: {
   lang?: SupportedLang;
   employers: Array<{ key: string; name: string; active: number; lastAt: string }>;
   query?: string;
+  /** 1-based page of the listing; only a search or a page beyond the first sets it. */
+  page?: number;
+  hasMore?: boolean;
 }): string {
   const ru = options.lang !== 'en';
   const str = SEO_STRINGS[ru ? 'ru' : 'en'];
-  const rows = options.employers.map((e, index) => `<tr><td>${index + 1}</td><td><a href="${escapeHtml(employerPath(e.key))}">${escapeHtml(e.name)}</a></td><td class="num">${e.active}</td><td>${escapeHtml(e.lastAt.slice(0, 10))}</td></tr>`).join('\n');
+  const page = options.page ?? 1;
+  const offset = (page - 1) * EMPLOYERS_PER_PAGE;
+  const rows = options.employers.map((e, index) => `<tr><td>${offset + index + 1}</td><td><a href="${escapeHtml(employerPath(e.key))}">${escapeHtml(e.name)}</a></td><td class="num">${e.active}</td><td>${escapeHtml(e.lastAt.slice(0, 10))}</td></tr>`).join('\n');
   const description = str.companiesWithOpenVacanciesHow;
+  const moreLink = options.hasMore
+    ? `<div class="load-more"><a class="btn ghost" href="/employers?page=${page + 1}">${str.loadMore}</a></div>`
+    : '';
   const body = `
 <div class="page-head"><div>
   <h1>${str.employers}</h1>
@@ -1734,11 +1746,13 @@ export function renderEmployersPage(options: {
   ${rows ? `<table class="profile-table">
     <thead><tr><th>#</th><th>${str.company}</th><th>${str.open}</th><th>${str.latest}</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>` : `<p class="muted">${str.noSuchCompaniesYet}</p>`}
+  </table>${moreLink}` : `<p class="muted">${str.noSuchCompaniesYet}</p>`}
 </section>`;
+  // A search result is not content to index; neither is a deep page of the same table, but its
+  // canonical points at itself so the companies it lists remain reachable from the crawl.
   const head = options.query
     ? '<meta name="robots" content="noindex">'
-    : `<link rel="canonical" href="${escapeHtml(`${options.baseUrl}/employers`)}">\n<meta name="description" content="${escapeHtml(description)}">`;
+    : `<link rel="canonical" href="${escapeHtml(`${options.baseUrl}/employers${page > 1 ? `?page=${page}` : ''}`)}">\n<meta name="description" content="${escapeHtml(description)}">`;
   return layout({ title: `${str.employers}`, version: options.version, active: 'employers', body, auth: options.auth, lang: options.lang, head });
 }
 

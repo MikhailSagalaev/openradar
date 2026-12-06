@@ -598,7 +598,7 @@ export interface Store extends HubStore {
   /** Decisions of posts a person checked. */
   listLabelledDecisions?(): Promise<LabelledDecision[]>;
   /** Employers with open vacancies, the busiest first. */
-  listEmployers?(options: { limit: number; minPosts: number; query?: string }): Promise<EmployerSummary[]>;
+  listEmployers?(options: { limit: number; minPosts: number; query?: string; offset?: number }): Promise<EmployerSummary[]>;
   listEmployerLeads?(key: string, limit: number): Promise<Lead[]>;
   countEmployerLeads?(key: string): Promise<number>;
   /** The employer's name, open vacancies or not. */

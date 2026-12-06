@@ -104,6 +104,7 @@ import {
   employerPath,
   renderEmployerPage,
   renderEmployersPage,
+  EMPLOYERS_PER_PAGE,
   renderDecisionsPage,
   renderLabelPage,
   renderReviewPage,
@@ -4350,26 +4351,52 @@ ${jsonForScript({
   });
   // Employers: who hires now, one page per company. What a guest may read, without contacts.
   const EMPLOYER_MIN_POSTS = 2;
-  let employersCache: { at: number; rows: EmployerSummary[] } | undefined;
+  let employersCache: { at: number; rows: EmployerSummary[]; hasMore: boolean } | undefined;
   app.get('/employers', rateLimit({ windowMs: 60_000, max: 60 }), async (c) => {
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');
     const lang = resolveLang(c);
     const viewer = await viewerFromRequest(c, runtime);
     const query = (c.req.query('q') ?? '').trim().slice(0, 80) || undefined;
+    // The listing is paged: 14 000 employers carry three or more live vacancies, and a single
+    // unpaged table linked only the first 300 of them, so the rest were reachable by the
+    // sitemap alone. A search keeps its own single page of results.
+    const employersPage = Math.max(1, Math.floor(Number(c.req.query('page')) || 1));
     let employers: EmployerSummary[];
+    let hasMore = false;
     if (query) {
       employers = (await runtime.store.listEmployers?.({ limit: 100, minPosts: 1, query })) ?? [];
     } else {
-      if (!employersCache || Date.now() - employersCache.at > 10 * 60_000) {
-        employersCache = { at: Date.now(), rows: (await runtime.store.listEmployers?.({ limit: 300, minPosts: EMPLOYER_MIN_POSTS })) ?? [] };
+      const cachedAt = employersPage === 1 ? employersCache : undefined;
+      if (!cachedAt || Date.now() - cachedAt.at > 10 * 60_000) {
+        const rows = (await runtime.store.listEmployers?.({
+          limit: EMPLOYERS_PER_PAGE + 1,
+          minPosts: EMPLOYER_MIN_POSTS,
+          offset: (employersPage - 1) * EMPLOYERS_PER_PAGE,
+        })) ?? [];
+        hasMore = rows.length > EMPLOYERS_PER_PAGE;
+        employers = rows.slice(0, EMPLOYERS_PER_PAGE);
+        if (employersPage === 1) employersCache = { at: Date.now(), rows: employers, hasMore };
+      } else {
+        employers = cachedAt.rows;
+        // The cached page must carry its own "more" flag: without it the paging link vanished
+        // for the whole cache window and the rest of the directory was unreachable from page 1.
+        hasMore = cachedAt.hasMore;
       }
-      employers = employersCache.rows;
     }
     if (viewer.tier === 'guest' && !getCookie(c, 'radar_session') && runtime.env.RADAR_LEAD_CACHE_SEC > 0) {
       c.header('Cache-Control', 'public, max-age=300');
       c.header('Vary', 'Accept-Language, Cookie, Accept-Encoding');
     }
-    return c.html(renderEmployersPage({ baseUrl: seoBaseUrl(c), version: VERSION, auth: await getAuthDisplay(c, runtime), lang, employers, query }));
+    return c.html(renderEmployersPage({
+      baseUrl: seoBaseUrl(c),
+      version: VERSION,
+      auth: await getAuthDisplay(c, runtime),
+      lang,
+      employers,
+      query,
+      page: employersPage,
+      hasMore,
+    }));
   });
   app.get('/employers/:key', rateLimit({ windowMs: 60_000, max: 60 }), async (c) => {
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');

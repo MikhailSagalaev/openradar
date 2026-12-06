@@ -600,7 +600,7 @@ export class PostgresStore implements Store {
     return res.rows.map((r) => ({ id: String(r.id), title: String(r.title ?? ''), titleKey: String(r.title_key ?? '') }));
   }
 
-  async listEmployers(options: { limit: number; minPosts: number; query?: string }): Promise<EmployerSummary[]> {
+  async listEmployers(options: { limit: number; minPosts: number; query?: string; offset?: number }): Promise<EmployerSummary[]> {
     const res = await this.pool.query(
       `SELECT company_key, mode() WITHIN GROUP (ORDER BY company) AS name, count(*)::int AS active, max(created_at) AS last_at
          FROM leads
@@ -609,8 +609,8 @@ export class PostgresStore implements Store {
         GROUP BY company_key
        HAVING count(*) >= $2
         ORDER BY active DESC, company_key
-        LIMIT $1`,
-      [options.limit, options.minPosts, options.query ?? null],
+        LIMIT $1 OFFSET $4`,
+      [options.limit, options.minPosts, options.query ?? null, Math.max(0, Math.floor(options.offset ?? 0))],
     );
     return res.rows.map((r) => ({ key: String(r.company_key), name: String(r.name), active: Number(r.active), lastAt: new Date(r.last_at).toISOString() }));
   }

@@ -1246,6 +1246,7 @@ const SEO_STRINGS_RU = {
   aBoardCanAskTo: 'Площадка может потребовать убрать свой источник — он отключается из конфигурации, посты канала скрываются модератором. Участник удаляет свои посты событием kind 4042. По вопросам: ',
   serviceStatus: 'Статус сервиса: ',
   apiDocs: 'Документация API: ',
+  loadMore: 'Показать ещё',
   whatOpenradarCollectsPublicPostings: 'Что собирает openradar (только публичные постинги), чего не собирает никогда, как обеспечивается безопасность и как удалить данные.',
 };
 
@@ -1453,6 +1454,7 @@ const SEO_STRINGS_EN: SeoStrings = {
   aBoardCanAskTo: 'A board can ask to remove its source: it is disabled in the configuration and its posts are hidden by a moderator. A participant deletes their posts with a kind 4042 event. Questions: ',
   serviceStatus: 'Service status: ',
   apiDocs: 'API docs: ',
+  loadMore: 'Show more',
   whatOpenradarCollectsPublicPostings: 'What openradar collects (public postings only), what it never does, how it is secured, and how to get data removed.',
 };
 
