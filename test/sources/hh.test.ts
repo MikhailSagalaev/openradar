@@ -96,4 +96,39 @@ describe('HeadHunter (HH.ru) Source Adapter', () => {
     expect(leads[0]?.text).toContain('+7 (495) 123-45-67');
     expect(leads[0]?.text).toContain('hr@company.ru');
   });
+
+  it('drops hh.ru boilerplate lines from the text and keeps the real content', async () => {
+    const adapter = registry.get('hh');
+    const payload = {
+      items: [
+        {
+          id: 1,
+          name: 'Менеджер по продажам',
+          alternate_url: 'https://hh.ru/vacancy/1',
+          employer: { id: 10, name: 'ООО Ромашка' },
+          area: { id: 1, name: 'Москва' },
+          snippet: { responsibility: 'Работа с клиентами' },
+          description:
+            'Вакансия компании: ООО Ромашка\nСоздана: 17.11.2026\nРегион: Волжск\nИщем активного менеджера в команду.',
+        },
+      ],
+    };
+    const baseCtx = pollContext(JSON.stringify(payload));
+    const ctx = {
+      ...baseCtx,
+      fetchImpl: async () => new Response(JSON.stringify(payload), { status: 200 }),
+    };
+    const source = makeSource({ kind: 'hh', config: { url: 'https://api.hh.ru/vacancies', limit: 10 } });
+
+    const leads = await adapter!.poll!(source, ctx);
+    const text = leads[0]?.text ?? '';
+
+    expect(text).not.toContain('Вакансия компании:');
+    expect(text).not.toContain('Создана:');
+    expect(text).not.toContain('Регион:');
+    expect(text).toContain('Ищем активного менеджера в команду.');
+    expect(text).toContain('Работа с клиентами');
+    expect(leads[0]?.title).toBe('Менеджер по продажам');
+    expect(leads[0]?.author).toBe('ООО Ромашка');
+  });
 });
