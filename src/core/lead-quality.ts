@@ -16,11 +16,14 @@ import type { SourceConfig } from './types.ts';
 export const QUALITY_POINTS = 4;
 
 /**
- * At least three of employer, budget, skills, and location-or-format.
- * Two signals still leave a thin page; requiring all four drops most real posts.
+ * At least two of employer, budget, skills, and location-or-format.
+ * One signal still leaves a thin page. Three was measured on the hub: only
+ * 22 312 of 37 851 delivered leads in a week carried three — budget alone is
+ * missing on 25 348 of them — so the gate kept 41% of real posts out of the
+ * index while the sitemap advertised 45 000 URLs. Four drops most real posts.
  * `0` turns the gate off.
  */
-export const DEFAULT_INDEXABLE_MIN_QUALITY = 3;
+export const DEFAULT_INDEXABLE_MIN_QUALITY = 2;
 
 const PLACEHOLDER_NAME =
   /^(?:unknown|n\/?a|none|null|undefined|openradar|confidential|не\s*указан(?:о|а)?|неизвестно|нет(?:\s+данных)?|—|–|-|\.+)$/i;
