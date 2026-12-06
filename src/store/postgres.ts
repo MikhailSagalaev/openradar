@@ -606,6 +606,12 @@ export class PostgresStore implements Store {
          FROM leads
         WHERE company_key IS NOT NULL AND type = 'job' AND state = 'active' AND status <> 'rejected'
           AND ($3::text IS NULL OR position(lower($3::text) in lower(company)) > 0)
+          -- A placeholder key is not an employer: '/employers/unknown' collected 604
+          -- vacancies under the word «unknown» and sat in the sitemap as a real page.
+          AND lower(btrim(company_key)) NOT IN (
+            'unknown', 'n/a', 'na', 'none', 'null', 'undefined', 'confidential',
+            '-', '—', '–', '.', 'other', 'нет', 'без компании', 'без работодателя', 'неизвестно'
+          )
         GROUP BY company_key
        HAVING count(*) >= $2
         ORDER BY active DESC, company_key
