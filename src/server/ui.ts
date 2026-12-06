@@ -3789,7 +3789,11 @@ ${POLL_SCRIPT}
 
   const typeParam = type ? `?type=${encodeURIComponent(type)}` : '';
   const siteUrl = publicBaseUrl ?? 'https://openradar.fun';
-  const pageCanonical = `${siteUrl}/${typeParam}`;
+  // Paginated feed pages carry different leads. A canonical pointing at page 1 turned every
+  // page 2+ into a duplicate of the first fifty cards, so those leads were never indexed on
+  // their own; each page now points at itself.
+  const pageParam = pageNo > 1 ? `${typeParam ? '&' : '?'}page=${pageNo}` : '';
+  const pageCanonical = `${siteUrl}/${typeParam}${pageParam}`;
   const metaDesc = lang === 'ru'
     ? 'openradar — открытая база заказов и вакансий в IT, digital и креативе: свежие проекты с бирж и Telegram-каналов, вилки зарплат, фильтры по стеку и RSS на любой запрос.'
     : 'openradar — open decentralized feed of IT jobs and digital/creative freelance gigs from boards, career sites, Telegram channels and RSS feeds.';
