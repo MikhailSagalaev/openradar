@@ -116,6 +116,7 @@ import {
   renderSkillsIndex,
   renderRobotsTxt,
   assembleSitemaps,
+  CATALOG_COUNT_CAP,
   type SitemapBundle,
 } from './seo.ts';
 import { isValidIndexNowKey } from '../net/indexnow.ts';
@@ -4493,11 +4494,11 @@ ${jsonForScript({
   // Same window as the sitemap data cache. The count is isIndexable on this viewer's feed, not a second definition.
   const CATALOG_CACHE_MS = 120_000;
   const CATALOG_SAMPLE = 200;
-  const catalogCache = new Map<string, { at: number; leads: Lead[]; capped: boolean }>();
-  const catalogIndexable = async (viewer: Viewer, filters: ListLeadsOptions): Promise<{ leads: Lead[]; capped: boolean }> => {
+  const catalogCache = new Map<string, { at: number; leads: Lead[]; capped: boolean; total: number }>();
+  const catalogIndexable = async (viewer: Viewer, filters: ListLeadsOptions): Promise<{ leads: Lead[]; capped: boolean; total: number }> => {
     const key = `${viewer.tier}:${JSON.stringify(filters)}`;
     const hit = catalogCache.get(key);
-    if (hit && Date.now() - hit.at < CATALOG_CACHE_MS) return { leads: hit.leads, capped: hit.capped };
+    if (hit && Date.now() - hit.at < CATALOG_CACHE_MS) return { leads: hit.leads, capped: hit.capped, total: hit.total };
     const sources = new Map((await runtime.store.listSources()).map((item) => [item.id, item]));
     const fetched = await feedFor(runtime, viewer, { ...filters, limit: CATALOG_SAMPLE });
     // Guests only see what the index would keep. A member's catalog is their own feed:
@@ -4513,9 +4514,18 @@ ${jsonForScript({
       })
       : fetched;
     const capped = fetched.length >= CATALOG_SAMPLE;
+    // The sample is 200 rows, so its length is not the section's size: the page said
+    // «Сейчас открыто 14 заказов» where the same filters match 349. Ask the store for the
+    // real count, which shares the filters and the viewer's delay with the sample.
+    const total = await runtime.store.countLeads?.({
+      ...filters,
+      maxAgeDays: feedMaxAge(runtime.env),
+      createdBefore: visibleBefore(viewer, runtime.access),
+      limit: CATALOG_COUNT_CAP,
+    }) ?? leads.length;
     if (catalogCache.size > 40) catalogCache.clear();
-    catalogCache.set(key, { at: Date.now(), leads, capped });
-    return { leads, capped };
+    catalogCache.set(key, { at: Date.now(), leads, capped, total });
+    return { leads, capped, total };
   };
 
   app.get('/catalog', async (c) => {
@@ -4528,8 +4538,8 @@ ${jsonForScript({
       version: VERSION,
       auth: await getAuthDisplay(c, runtime),
       lang,
-      openCount: counted?.leads.length,
-      openCountCapped: counted?.capped,
+      openCount: counted?.total,
+      openCountCapped: counted ? counted.total >= CATALOG_COUNT_CAP : undefined,
       fresh: counted?.leads.slice(0, 6) ?? [],
     }));
   });
@@ -4563,7 +4573,7 @@ ${jsonForScript({
         version: VERSION,
         auth: await getAuthDisplay(c, runtime),
         lang: resolveLang(c),
-        facts: counted ? { openCount: sample.length, capped: counted.capped, sample } : undefined,
+        facts: counted ? { openCount: counted.total, capped: counted.total >= CATALOG_COUNT_CAP, sample } : undefined,
       }),
     );
   });
