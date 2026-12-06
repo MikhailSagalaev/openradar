@@ -4366,7 +4366,12 @@ ${jsonForScript({
   });
   // Employers: who hires now, one page per company. What a guest may read, without contacts.
   const EMPLOYER_MIN_POSTS = 2;
-  let employersCache: { at: number; rows: EmployerSummary[]; hasMore: boolean } | undefined;
+  // The directory is one aggregation over the whole lead table: measured on the hub, 202 580
+  // rows, 12 MB of sort spill and ~1.1 s per call. Paging and search used to call it again on
+  // every request, so ?page=2 answered in 1.8 s. The list of employers is small (tens of
+  // thousands of rows), so it is built once and every page and search is sliced locally.
+  const EMPLOYERS_DIRECTORY_LIMIT = 70_000;
+  let employersCache: { at: number; rows: EmployerSummary[] } | undefined;
   app.get('/employers', rateLimit({ windowMs: 60_000, max: 60 }), async (c) => {
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');
     const lang = resolveLang(c);
@@ -4378,25 +4383,25 @@ ${jsonForScript({
     const employersPage = Math.max(1, Math.floor(Number(c.req.query('page')) || 1));
     let employers: EmployerSummary[];
     let hasMore = false;
+    if (!employersCache || Date.now() - employersCache.at > 10 * 60_000) {
+      const rows = (await runtime.store.listEmployers?.({
+        limit: EMPLOYERS_DIRECTORY_LIMIT,
+        minPosts: 1,
+      })) ?? [];
+      employersCache = { at: Date.now(), rows };
+    }
+    const directory = employersCache.rows;
     if (query) {
-      employers = (await runtime.store.listEmployers?.({ limit: 100, minPosts: 1, query })) ?? [];
+      // Same match the store applied: a case-insensitive substring of the company name.
+      const needle = query.toLowerCase();
+      employers = directory
+        .filter((row) => row.name.toLowerCase().includes(needle))
+        .slice(0, EMPLOYERS_PER_PAGE);
     } else {
-      const cachedAt = employersPage === 1 ? employersCache : undefined;
-      if (!cachedAt || Date.now() - cachedAt.at > 10 * 60_000) {
-        const rows = (await runtime.store.listEmployers?.({
-          limit: EMPLOYERS_PER_PAGE + 1,
-          minPosts: EMPLOYER_MIN_POSTS,
-          offset: (employersPage - 1) * EMPLOYERS_PER_PAGE,
-        })) ?? [];
-        hasMore = rows.length > EMPLOYERS_PER_PAGE;
-        employers = rows.slice(0, EMPLOYERS_PER_PAGE);
-        if (employersPage === 1) employersCache = { at: Date.now(), rows: employers, hasMore };
-      } else {
-        employers = cachedAt.rows;
-        // The cached page must carry its own "more" flag: without it the paging link vanished
-        // for the whole cache window and the rest of the directory was unreachable from page 1.
-        hasMore = cachedAt.hasMore;
-      }
+      const listing = directory.filter((row) => row.active >= EMPLOYER_MIN_POSTS);
+      const from = (employersPage - 1) * EMPLOYERS_PER_PAGE;
+      employers = listing.slice(from, from + EMPLOYERS_PER_PAGE);
+      hasMore = listing.length > from + EMPLOYERS_PER_PAGE;
     }
     if (viewer.tier === 'guest' && !getCookie(c, 'radar_session') && runtime.env.RADAR_LEAD_CACHE_SEC > 0) {
       c.header('Cache-Control', 'public, max-age=300');
