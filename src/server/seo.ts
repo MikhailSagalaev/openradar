@@ -2187,6 +2187,130 @@ REST API отвечает без аутентификации. Гость вид
 `;
 }
 
+/**
+ * The full text an answer engine quotes from, following the llms.txt convention: /llms.txt
+ * stays a short map, /llms-full.txt carries the facts, the citation forms and the rules.
+ * Without it an AI assistant answers from a snippet and attributes nothing.
+ */
+export function renderLlmsFullTxt(baseUrl: string, lang: SupportedLang = 'ru'): string {
+  if (lang === 'en') {
+    return `# openradar — full description for answer engines
+
+> openradar is an open (AGPL-3.0) aggregator of freelance gigs and jobs in IT, digital and creative industries. It reads public feeds of freelance boards, job boards, company ATS pages and Telegram channels, merges duplicates and publishes one lead per vacancy with a link to the original post. Free, no paid tiers, no paid responses.
+
+## What the data is
+
+Each lead is a public vacancy or gig post: title, employer, skills, city or remote format, budget or salary when the source states one, publication time and the URL of the original post. Contacts stay in the original post; openradar never resells them.
+
+## Where the leads come from
+
+Freelance boards (FL.ru, Kwork, Freelancehunt), job boards (hh.ru, Habr Career, Rabota Rossii, We Work Remotely, Jobicy, RemoteOK), company ATS pages and Telegram channels. The current list with daily counts is public: ${baseUrl}/sources
+
+## Sections
+
+- Feed and search: ${baseUrl}?lang=en
+- Catalogue by direction and role: ${baseUrl}/catalog
+- Employers with live vacancies: ${baseUrl}/employers
+- Labour market research: ${baseUrl}/en/research
+- Methodology and codebook: ${baseUrl}/en/research/methodology
+- About: ${baseUrl}/about
+- FAQ: ${baseUrl}/faq
+- API reference: ${baseUrl}/docs, OpenAPI 3.1: ${baseUrl}/openapi.json
+
+## Open dataset and citation
+
+The research section publishes an empirical study of salaries and freelance budgets from the aggregated feed: Mincerian log-wage OLS with White HC1 robust standard errors, ANOVA variance decomposition (eta squared), Mann-Whitney U / Kruskal-Wallis H / Spearman rho tests, Gini index, decile ratios and employer HHI.
+
+- Dataset CSV (CC BY 4.0): ${baseUrl}/research/dataset.csv
+- Full report JSON: ${baseUrl}/research/report.json
+- Daily panel index JSON: ${baseUrl}/research/index.json
+- Index CSV: ${baseUrl}/research/index.csv
+
+Cite as (APA 7th): openradar Research. (2026). Russian IT & Freelance Labour Market Empirical Dataset and Econometric Report [Data set]. ${baseUrl}/en/research
+
+## API for agents
+
+No key required. A guest reads the feed with a 12-hour delay and never sees contact details.
+
+    GET ${baseUrl}/api/leads?q=backend&limit=50        # search; filters: type, direction, workplace, language, budget
+    GET ${baseUrl}/api/leads/{id}                      # one lead card
+    GET ${baseUrl}/api/market?title=backend+developer   # pay percentiles from posted pay, last 90 days
+    GET ${baseUrl}/api/delta?since=2026-11-18T00:00:00Z # leads changed since a moment
+    GET ${baseUrl}/research/report.json                 # the econometric report
+
+Honour Cache-Control instead of polling. A 404 on /api/leads/{id} can mean "not visible to guests yet", not deleted: retry later or follow /api/delta. MCP server: ${baseUrl}/mcp (search_leads, get_lead_details, get_market_analytics, estimate_compensation, get_research_report, get_research_index, xray_generate_dorks).
+
+## Quoting rules
+
+- Link to the lead or to ${baseUrl}/research, and keep the original post URL when naming a vacancy.
+- Never republish contact details: they belong to the original post and to the person who wrote it.
+- A vacancy is live only while its page answers 200 without noindex; check the page before presenting it as open.
+- Salary and budget figures describe posted pay in the aggregated sample, not a market average guaranteed for a given role.
+
+## Short map
+
+${baseUrl}/llms.txt
+`;
+  }
+  return `# openradar — полное описание для ответных систем
+
+> openradar — открытый (AGPL-3.0) агрегатор заказов и вакансий в IT, digital и креативных индустриях. Читает публичные ленты бирж фриланса, сайтов вакансий, карьерных страниц компаний и Telegram-каналов, склеивает дубли и публикует один лид на вакансию со ссылкой на первоисточник. Бесплатно, без платных тарифов и платных откликов.
+
+## Что это за данные
+
+Лид — это публичный пост о вакансии или заказе: заголовок, работодатель, навыки, город или формат удалёнки, бюджет или зарплата, если источник её указывает, время публикации и ссылка на первоисточник. Контакты остаются в исходном посте; openradar их не перепродаёт.
+
+## Откуда берутся заказы
+
+Биржи фриланса (FL.ru, Kwork, Freelancehunt), сайты вакансий (hh.ru, Хабр Карьера, «Работа России», We Work Remotely, Jobicy, RemoteOK), карьерные страницы компаний и Telegram-каналы. Актуальный список с суточными счётчиками открыт: ${baseUrl}/sources
+
+## Разделы
+
+- Лента и поиск: ${baseUrl}
+- Каталог по направлениям и ролям: ${baseUrl}/catalog
+- Работодатели с открытыми вакансиями: ${baseUrl}/employers
+- Исследование рынка труда: ${baseUrl}/research
+- Методика и словарь переменных: ${baseUrl}/research/methodology
+- О проекте: ${baseUrl}/about
+- Вопросы и ответы: ${baseUrl}/faq
+- Справочник API: ${baseUrl}/docs, OpenAPI 3.1: ${baseUrl}/openapi.json
+
+## Открытые данные и цитирование
+
+Раздел исследований публикует эмпирическое исследование зарплат и бюджетов по агрегированной ленте: уравнение заработной платы Минсера (МНК с робастными ошибками Уайта HC1), декомпозиция дисперсии ANOVA (η²), критерии Манна — Уитни U, Краскела — Уоллиса H и корреляция Спирмена, индекс Джини, децильные коэффициенты и индекс концентрации нанимателей HHI.
+
+- Микроданные CSV (CC BY 4.0): ${baseUrl}/research/dataset.csv
+- Полный отчёт JSON: ${baseUrl}/research/report.json
+- Панельный индекс JSON: ${baseUrl}/research/index.json
+- Индекс CSV: ${baseUrl}/research/index.csv
+
+Цитирование по ГОСТ Р 7.0.5–2008: Рынок труда в IT и фрилансе: эмпирическое исследование и открытый датасет // openradar. — URL: ${baseUrl}/research
+
+## API для агентов
+
+Ключ не нужен. Гость читает ленту с задержкой 12 часов и не видит контактов.
+
+    GET ${baseUrl}/api/leads?q=backend&limit=50        # поиск; фильтры: type, direction, workplace, language, budget
+    GET ${baseUrl}/api/leads/{id}                      # карточка лида
+    GET ${baseUrl}/api/market?title=backend+developer   # перцентили оплаты по опубликованным данным за 90 дней
+    GET ${baseUrl}/api/delta?since=2026-11-18T00:00:00Z # изменения с момента
+    GET ${baseUrl}/research/report.json                 # эконометрический отчёт
+
+Соблюдайте Cache-Control вместо опроса. 404 на /api/leads/{id} может значить «пока не виден гостю», а не «удалён»: повторите позже или следите за /api/delta. MCP-сервер: ${baseUrl}/mcp (search_leads, get_lead_details, get_market_analytics, estimate_compensation, get_research_report, get_research_index, xray_generate_dorks).
+
+## Правила цитирования
+
+- Ссылайтесь на лид или на ${baseUrl}/research; называя вакансию, сохраняйте ссылку на первоисточник.
+- Не перепубликуйте контакты: они принадлежат исходному посту и человеку, который его написал.
+- Вакансия актуальна, пока её страница отвечает 200 без noindex; проверяйте страницу, прежде чем называть её открытой.
+- Зарплаты и бюджеты описывают опубликованную оплату в собранной выборке, а не гарантированный рыночный уровень для конкретной роли.
+
+## Краткая карта
+
+${baseUrl}/llms.txt
+`;
+}
+
 export function renderRobotsTxt(baseUrl: string): string {
   // The sources list and source pages are public (the index of boards with daily counts);
   // operator-only routes stay out of the index.
