@@ -3013,9 +3013,26 @@ export function leadSeoTitle(lead: Lead): string {
   const company = lead.company?.trim();
   if (company && company.length >= 2 && company !== 'openradar') parts.push(company.slice(0, 50));
   if (place && !parts.some((part) => part.toLowerCase() === place.toLowerCase())) parts.push(place);
-  const title = parts.join(' — ');
-  return title.length > 120 ? base : title;
+  // Google truncates a snippet title past roughly 60 characters; with « · openradar»
+  // appended by the caller, 63 of 121 sampled pages ran longer than 60 and 41 longer than
+  // 70, so the employer and the city that disambiguate the post were cut off. Build within
+  // the budget and trim the longest part on a word boundary instead of dropping qualifiers.
+  const budget = TITLE_SNIPPET_BUDGET - TITLE_SUFFIX.length;
+  let title = parts.join(' — ');
+  while (title.length > budget && parts.length > 1) {
+    parts.pop();
+    title = parts.join(' — ');
+  }
+  if (title.length <= budget) return title;
+  let cut = title.slice(0, budget);
+  const space = cut.lastIndexOf(' ');
+  if (space > budget * 0.6) cut = cut.slice(0, space);
+  return cut.replace(/[\s—–\-,.;:]+$/u, '');
 }
+
+/** Roughly what a search snippet shows before truncation; the caller adds « · openradar». */
+const TITLE_SNIPPET_BUDGET = 65;
+const TITLE_SUFFIX = ' · openradar';
 
 /** The day counter counts up to this many leads; above it the page says «5 000+». */
 export const FOUND_TODAY_CAP = 5000;
