@@ -400,12 +400,30 @@ function buildProgram(): Command {
           console.log('Добавьте --apply, чтобы отправить.');
           return;
         }
-        const result = await submitIndexNow({
-          siteUrl: base,
-          key,
-          urls,
-          proxyUrl: env.RADAR_PROXY_URL,
-        });
+        // IndexNow caps one request at 10 000 URLs. A catalogue announcement carries about
+        // 14 000 employer pages plus fresh leads, and a single request trimmed the tail
+        // without a word, so those pages were never announced at all.
+        let result: { ok: boolean; status: number; submitted: number; error?: string } = {
+          ok: true,
+          status: 0,
+          submitted: 0,
+        };
+        for (let start = 0; start < urls.length; start += INDEXNOW_MAX_URLS) {
+          if (start > 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+          const batch = await submitIndexNow({
+            siteUrl: base,
+            key,
+            urls: urls.slice(start, start + INDEXNOW_MAX_URLS),
+            proxyUrl: env.RADAR_PROXY_URL,
+          });
+          result = {
+            ok: batch.ok,
+            status: batch.status,
+            submitted: result.submitted + batch.submitted,
+            error: batch.error,
+          };
+          if (!batch.ok) break;
+        }
         if (result.ok) {
           console.log(`Отправлено ${result.submitted} URL, HTTP ${result.status}.`);
         } else {
