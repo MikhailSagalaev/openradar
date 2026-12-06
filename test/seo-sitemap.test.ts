@@ -150,7 +150,7 @@ describe('sitemap index', () => {
     const indexRes = await app.request('/sitemap.xml');
     expect(indexRes.status).toBe(200);
     expect(indexRes.headers.get('content-type')).toContain('application/xml');
-    expect(indexRes.headers.get('cache-control')).toContain('s-maxage=300');
+    expect(indexRes.headers.get('cache-control')).toContain('s-maxage=900');
     const index = await indexRes.text();
     expect(sitemapIndexIssues(index)).toEqual([]);
     expect(index).not.toContain('/review');

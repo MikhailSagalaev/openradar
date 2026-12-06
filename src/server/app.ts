@@ -3930,8 +3930,12 @@ ${jsonForScript({
   // Crawlers re-fetch sitemaps often. The expensive part (leads, roles, employers) is
   // cached and shared by parallel requests. The XML is built per request from that
   // request's own base URL, so a Host header cannot poison the cache with foreign links.
-  const SITEMAP_CACHE_MS = 120_000;
-  const SITEMAP_CACHE_CONTROL = 'public, max-age=120, s-maxage=300';
+  // A cold build takes ~15 s with 5000 employer pages and 45 000 lead URLs; at a 120 s
+  // cache the crawler hit that full rebuild every couple of minutes and timed out. Ten
+  // minutes keeps every sitemap request on the warm copy while staying far fresher than
+  // the crawl pace of a new URL set.
+  const SITEMAP_CACHE_MS = 600_000;
+  const SITEMAP_CACHE_CONTROL = 'public, max-age=600, s-maxage=900';
   interface SitemapData {
     at: number;
     now: Date;
