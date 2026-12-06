@@ -69,9 +69,15 @@ export function indexableMinText(env: { RADAR_INDEXABLE_MIN_TEXT?: number }): nu
   return value;
 }
 
-/** Body length after collapsing whitespace, so padding cannot buy a character budget. */
-function bodyLength(text: string | undefined): number {
-  return (text ?? '').replace(/\s+/g, ' ').trim().length;
+/**
+ * Cheap length for the sitemap projection: raw characters, whitespace uncollapsed.
+ * The collapsed count needs a regex per body, and over a two-week window that regex
+ * cost 26 s against a 15 s web statement timeout — every sitemap route returned 500.
+ * Raw length is an upper bound of the collapsed one, so a few whitespace characters
+ * can slip a lead just under the floor; that is a far cheaper error than a dead sitemap.
+ */
+export function rawBodyLength(text: string | undefined): number {
+  return (text ?? '').trim().length;
 }
 
 /** A self-hosted node: guests have no delay. Hub mode passes the runtime policy instead. */
@@ -103,10 +109,10 @@ export function isIndexable(
   const minScore = indexableMinScore(env);
   if (minScore > 0 && leadQuality(lead).score < minScore) return false;
   const minText = indexableMinText(env);
-  // The sitemap projection carries the collapsed length instead of the body, so a lead
-  // may arrive with `textLength` and no `text`. A stated length wins: it was measured
-  // on the stored body, and an absent one is a real zero-length post.
-  const length = lead.textLength ?? bodyLength(lead.text);
+  // The sitemap projection carries `textLength` instead of the body, so a lead may arrive
+  // with a length and no text. A stated length wins: it was measured on the stored body.
+  // It is the raw length, so the in-process path uses the same metric to stay comparable.
+  const length = lead.textLength ?? rawBodyLength(lead.text);
   if (minText > 0 && length < minText) return false;
   return true;
 }

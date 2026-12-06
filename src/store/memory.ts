@@ -37,6 +37,7 @@ import { disagreement, type LabelledDecision, type ModelDecision } from '../core
 import type { EmployerRow, EmployerSummary, SourceQualityInput, LeadFactsFill, LeadMoney, LeadSighting, ResearchDailyRow, SourceActivity } from '../core/store.ts';
 import type { PageFacts } from '../research/facts.ts';
 import { COMPACT_DROP_METADATA_KEYS, lastDays, researchTextHead, SCORE_DECAY_PER_HOUR } from '../core/store.ts';
+import { rawBodyLength } from '../core/indexable.ts';
 import { archiveFileOf, archivedMonthWrittenAt, EXPORT_CLOCK_SLACK_MS, utcMonthEndsBy, utcMonthOf, writeJsonlGzAtomic } from './archive-file.ts';
 import { computeSalaryMedians } from '../core/salary-sanity.ts';
 import { normalizeSalary } from '../core/salary.ts';
@@ -1028,7 +1029,7 @@ export class MemoryStore implements Store {
           atsCompanies: source?.kind === 'ats' && Array.isArray(companies)
             ? companies.filter((entry): entry is string => typeof entry === 'string')
             : undefined,
-          textLength: (lead.text ?? '').replace(/\s+/g, ' ').trim().length,
+          textLength: rawBodyLength(lead.text),
         };
       });
   }

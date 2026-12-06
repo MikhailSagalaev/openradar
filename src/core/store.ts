@@ -292,7 +292,7 @@ export interface SitemapLeadRef {
   /** ATS `config.companies`, so a board slug is not treated as an employer. */
   atsCompanies?: string[];
   /**
-   * Body characters after whitespace collapse. The gate needs the length, not the body:
+   * Body characters, whitespace left as stored. The gate needs the length, not the body:
    * a headline-only post is not a page, and shipping every body into memory to measure
    * it would cost far more than the count.
    */
