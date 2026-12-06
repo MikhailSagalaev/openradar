@@ -880,6 +880,9 @@ export function renderCatalogPage(options: {
 <meta property="og:description" content="${escapeHtml(entry.description)}">
 <meta property="og:url" content="${escapeHtml(canonical)}">
 <link rel="canonical" href="${escapeHtml(canonical)}">
+<link rel="alternate" hreflang="ru" href="${escapeHtml(canonical)}">
+<link rel="alternate" hreflang="en" href="${escapeHtml(`${canonical}?lang=en`)}">
+<link rel="alternate" hreflang="x-default" href="${escapeHtml(canonical)}">
 <link rel="alternate" type="application/rss+xml" title="${escapeHtml(entry.h1)} — RSS" href="${escapeHtml(feedHref)}">
 ${ldScripts(
   breadcrumbsJsonLd(baseUrl, [['openradar', '/'], [str.categories, '/catalog'], [entry.h1, `/catalog/${entry.slug}`]]),
@@ -1752,7 +1755,11 @@ export function renderEmployersPage(options: {
   // canonical points at itself so the companies it lists remain reachable from the crawl.
   const head = options.query
     ? '<meta name="robots" content="noindex">'
-    : `<link rel="canonical" href="${escapeHtml(`${options.baseUrl}/employers${page > 1 ? `?page=${page}` : ''}`)}">\n<meta name="description" content="${escapeHtml(description)}">`;
+    : `<link rel="canonical" href="${escapeHtml(`${options.baseUrl}/employers${page > 1 ? `?page=${page}` : ''}`)}">
+<link rel="alternate" hreflang="ru" href="${escapeHtml(`${options.baseUrl}/employers${page > 1 ? `?page=${page}` : ''}`)}">
+<link rel="alternate" hreflang="en" href="${escapeHtml(`${options.baseUrl}/employers?${page > 1 ? `page=${page}&` : ''}lang=en`)}">
+<link rel="alternate" hreflang="x-default" href="${escapeHtml(`${options.baseUrl}/employers${page > 1 ? `?page=${page}` : ''}`)}">
+<meta name="description" content="${escapeHtml(description)}">`;
   return layout({ title: `${str.employers}`, version: options.version, active: 'employers', body, auth: options.auth, lang: options.lang, head });
 }
 

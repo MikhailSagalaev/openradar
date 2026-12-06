@@ -4372,6 +4372,23 @@ ${jsonForScript({
   // thousands of rows), so it is built once and every page and search is sliced locally.
   const EMPLOYERS_DIRECTORY_LIMIT = 70_000;
   let employersCache: { at: number; rows: EmployerSummary[] } | undefined;
+  // Building the directory costs seconds; a first visitor or crawler after a restart must not
+  // pay for it. The boot warmer calls this directly.
+  const loadEmployerDirectory = async (): Promise<EmployerSummary[]> => {
+    if (!employersCache || Date.now() - employersCache.at > 10 * 60_000) {
+      const rows = (await runtime.store.listEmployers?.({
+        limit: EMPLOYERS_DIRECTORY_LIMIT,
+        minPosts: 1,
+      })) ?? [];
+      employersCache = { at: Date.now(), rows };
+    }
+    return employersCache.rows;
+  };
+  // The first build of the directory reads the whole table; a cold first hit cost 3.5 s.
+  if (runtime.env.NODE_ENV === 'production' && runtime.env.RADAR_PUBLIC_READ) {
+    const warmEmployers = setTimeout(() => { void loadEmployerDirectory().catch(() => {}); }, 8_000);
+    (warmEmployers as { unref?: () => void }).unref?.();
+  }
   app.get('/employers', rateLimit({ windowMs: 60_000, max: 60 }), async (c) => {
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');
     const lang = resolveLang(c);
@@ -4383,14 +4400,7 @@ ${jsonForScript({
     const employersPage = Math.max(1, Math.floor(Number(c.req.query('page')) || 1));
     let employers: EmployerSummary[];
     let hasMore = false;
-    if (!employersCache || Date.now() - employersCache.at > 10 * 60_000) {
-      const rows = (await runtime.store.listEmployers?.({
-        limit: EMPLOYERS_DIRECTORY_LIMIT,
-        minPosts: 1,
-      })) ?? [];
-      employersCache = { at: Date.now(), rows };
-    }
-    const directory = employersCache.rows;
+    const directory = await loadEmployerDirectory();
     if (query) {
       // Same match the store applied: a case-insensitive substring of the company name.
       const needle = query.toLowerCase();
