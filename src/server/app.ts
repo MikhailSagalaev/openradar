@@ -1829,6 +1829,13 @@ ${jsonForScript({
       hasMore = false;
     }
 
+    // A page past the last real one shows nothing, and answering 200 minted an endless supply
+    // of empty ?page=N URLs for crawlers to walk. `page` is clamped to 100 above, so this
+    // catches both an explicit ?page=99999 and the ragged end of the series.
+    if (!leads.length && page > 1) {
+      return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 404);
+    }
+
     return c.html(
       renderLeadsPage({
         stats: { ...stats, last24h: await foundToday(viewer) },
