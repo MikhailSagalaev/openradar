@@ -4051,6 +4051,15 @@ ${jsonForScript({
     return sitemapXml(c, xml);
   });
 
+  // A cold build reads the whole window: measured at 15.03 s here against the 15 s web
+  // statement timeout, so the first crawler after every restart could collect a 500 and
+  // back off. Warm the cache in the background shortly after boot instead of on the
+  // crawler's own request; the timer must not keep the process alive.
+  if (runtime.env.NODE_ENV === 'production' && runtime.env.RADAR_PUBLIC_READ) {
+    const warm = setTimeout(() => { void loadSitemapData().catch(() => {}); }, 20_000);
+    (warm as { unref?: () => void }).unref?.();
+  }
+
   // Market research: the live report, frozen monthly reports, role pages, methodology and data.
   // A private node keeps its figures to itself: the section opens to whoever may read the feed.
   const researchGate = async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
