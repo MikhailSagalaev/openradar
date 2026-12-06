@@ -1330,8 +1330,9 @@ export class PostgresStore implements Store {
     return this.queryLeads(options, false);
   }
 
-  async listLeadsForSitemap(options: { createdAfter?: string; createdBefore?: string; minText?: number } = {}): Promise<SitemapLeadRef[]> {
+  async listLeadsForSitemap(options: { createdAfter?: string; createdBefore?: string; minText?: number; limit?: number } = {}): Promise<SitemapLeadRef[]> {
     const minText = Math.max(0, Math.floor(options.minText ?? 0));
+    const limit = Math.max(1, Math.floor(options.limit ?? 50_000));
     const params: unknown[] = [];
     const where = [`l.state = 'active'`, `l.status <> 'rejected'`];
     if (options.createdAfter && options.createdBefore) {
@@ -1355,6 +1356,8 @@ export class PostgresStore implements Store {
       params.push(minText);
       where.push(`length(btrim(coalesce(l.text, ''))) >= $${params.length}::int`);
     }
+    params.push(limit);
+    const limitIdx = params.length;
     const res = await this.webQuery(
       `SELECT l.id, l.created_at, l.type, l.state, l.status, l.score,
               l.company, l.author, l.budget, l.skills_json, l.city, l.is_remote, l.workplace_type,
@@ -1364,7 +1367,8 @@ export class PostgresStore implements Store {
          FROM leads l
          LEFT JOIN sources s ON s.id = l.source_id
         WHERE ${where.join(' AND ')}
-        ORDER BY l.created_at DESC`,
+        ORDER BY l.created_at DESC
+        LIMIT $${limitIdx}::int`,
       params,
     );
     return res.rows.map((r) => ({

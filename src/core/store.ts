@@ -762,8 +762,11 @@ export interface Store extends HubStore {
   /**
    * Every lead that is not closed and was created at or after `createdAfter`, without the
    * feed's page size. The sitemap applies `isIndexable` itself (expiry differs by type).
+   * `minText` drops posts under that body length in the database: a cold sitemap build reads
+   * the whole window, and shipping thin posts only to discard them pushed the read past the
+   * web statement timeout. `limit` bounds the newest-first scan the same way.
    */
-  listLeadsForSitemap?(options?: { createdAfter?: string; createdBefore?: string }): Promise<SitemapLeadRef[]>;
+  listLeadsForSitemap?(options?: { createdAfter?: string; createdBefore?: string; minText?: number; limit?: number }): Promise<SitemapLeadRef[]>;
 
   /**
    * How many leads match these options, without loading them: the same filters as

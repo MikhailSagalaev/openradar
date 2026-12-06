@@ -20,7 +20,7 @@ import { renderSVG } from 'uqr';
 import { fetchSafeHttp } from '../pipeline/preview.ts';
 import type { VisaSponsorNote } from '../research/visa-sponsors.ts';
 import { feedMaxAge } from '../pipeline/liveness.ts';
-import { indexableCreatedAfter, isExpired, isIndexable } from '../core/indexable.ts';
+import { indexableCreatedAfter, indexableMinText, isExpired, isIndexable } from '../core/indexable.ts';
 import { atsCompaniesFromConfig } from '../core/lead-quality.ts';
 import type { Runtime } from '../runtime.ts';
 import { SOURCE_PRESETS, presetSource } from '../sources/presets.ts';
@@ -3978,6 +3978,7 @@ ${jsonForScript({
         ? await (runtime.store.listLeadsForSitemap?.({
           createdAfter: indexableCreatedAfter(runtime.env, nowMs),
           createdBefore,
+          minText: indexableMinText(runtime.env),
         }) ?? Promise.resolve([]))
         : [];
       const liveRoles = runtime.env.RADAR_PUBLIC_READ
