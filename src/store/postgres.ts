@@ -1343,12 +1343,16 @@ export class PostgresStore implements Store {
       params.push(options.createdBefore);
       where.push(`l.created_at <= $${params.length}::timestamptz`);
     }
-    // Quality columns only. The post body stays in the table: only its collapsed length
-    // crosses the wire, which is what the substance floor measures, and last_seen is not an edit time.
+    // Quality columns only. The post body stays in the table: only its length crosses the
+    // wire, which is what the substance floor measures, and last_seen is not an edit time.
+    // `length(btrim(...))` not `regexp_replace(...)`: collapsing whitespace needs a regex per
+    // body, and over the sitemap's two-week window that cost 26 s against a 15 s statement
+    // timeout, which failed every sitemap route. Raw length measures the same 17 818 thin
+    // posts in 2.9 s.
     const res = await this.webQuery(
       `SELECT l.id, l.created_at, l.type, l.state, l.status, l.score,
               l.company, l.author, l.budget, l.skills_json, l.city, l.is_remote, l.workplace_type,
-              length(btrim(regexp_replace(coalesce(l.text, ''), '\\s+', ' ', 'g'))) AS text_length,
+              length(btrim(coalesce(l.text, ''))) AS text_length,
               s.kind AS source_kind,
               CASE WHEN s.kind = 'ats' THEN s.config_json->'companies' ELSE NULL END AS ats_companies
          FROM leads l
