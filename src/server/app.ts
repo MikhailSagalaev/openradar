@@ -21,7 +21,7 @@ import { fetchSafeHttp } from '../pipeline/preview.ts';
 import type { VisaSponsorNote } from '../research/visa-sponsors.ts';
 import { feedMaxAge } from '../pipeline/liveness.ts';
 import { indexableCreatedAfter, indexableMinText, isExpired, isIndexable } from '../core/indexable.ts';
-import { atsCompaniesFromConfig } from '../core/lead-quality.ts';
+import { atsCompaniesFromConfig, EMPLOYER_PLACEHOLDER_KEYS } from '../core/lead-quality.ts';
 import type { Runtime } from '../runtime.ts';
 import { SOURCE_PRESETS, presetSource } from '../sources/presets.ts';
 import { IMAP_PASSWORD_ENV_RE } from '../sources/imap.ts';
@@ -4408,6 +4408,12 @@ ${jsonForScript({
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');
     const lang = resolveLang(c);
     const key = (c.req.param('key') as string).toLowerCase();
+    // A placeholder key is not an employer. The index stopped listing it, but the old
+    // /employers/unknown URL was in the sitemap, so a crawler that already has it must
+    // see a 404 instead of a page titled «Вакансии unknown».
+    if (EMPLOYER_PLACEHOLDER_KEYS.has(key)) {
+      return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 404);
+    }
     // Enough to count from. The newest ones may be hidden from this reader for now, so what
     // the reader may open is picked from the whole list, not from its head.
     const open = (await runtime.store.listEmployerLeads?.(key, 300)) ?? [];

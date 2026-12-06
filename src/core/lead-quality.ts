@@ -35,6 +35,18 @@ export const DEFAULT_INDEXABLE_MIN_TEXT = 200;
 const PLACEHOLDER_NAME =
   /^(?:unknown|n\/?a|none|null|undefined|openradar|confidential|не\s*указан(?:о|а)?|неизвестно|нет(?:\s+данных)?|—|–|-|\.+)$/i;
 
+/**
+ * `company_key` values that name no employer. A lead with `company: "unknown"` is a post
+ * whose employer the source never stated; grouping those under one key produced a real
+ * `/employers/unknown` page with 604 vacancies in the sitemap, and Google would index
+ * «Вакансии unknown» as if it were a company. Shared by the employer index and the page,
+ * so a stale link answers 404 instead of serving the placeholder.
+ */
+export const EMPLOYER_PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
+  'unknown', 'n/a', 'na', 'none', 'null', 'undefined', 'confidential',
+  '-', '—', '–', '.', 'other', 'нет', 'без компании', 'без работодателя', 'неизвестно',
+]);
+
 const PLACEHOLDER_CITY =
   /^(?:online|онлайн|remote|удал[её]нн?(?:о|ая)?|удаленка|anywhere|worldwide|global|не\s*указан(?:о|а)?|n\/?a|—|–|-)$/i;
 
