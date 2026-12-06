@@ -110,6 +110,7 @@ import {
   renderSourceQualityPage,
   renderFaqPage,
   renderLlmsTxt,
+  renderLlmsFullTxt,
   renderSkillMd,
   renderSkillsIndex,
   renderRobotsTxt,
@@ -4174,6 +4175,12 @@ ${jsonForScript({
   );
   app.get('/en/llms.txt', (c) =>
     c.text(renderLlmsTxt(seoBaseUrl(c), 'en'), 200, { 'content-type': 'text/plain; charset=utf-8' }),
+  );
+  app.get('/llms-full.txt', (c) =>
+    c.text(renderLlmsFullTxt(seoBaseUrl(c), resolveLang(c)), 200, { 'content-type': 'text/plain; charset=utf-8' }),
+  );
+  app.get('/en/llms-full.txt', (c) =>
+    c.text(renderLlmsFullTxt(seoBaseUrl(c), 'en'), 200, { 'content-type': 'text/plain; charset=utf-8' }),
   );
   // The ready-made skill pack for visiting agents (план B): a stable URL with the
   // skills' essence and install commands, plus the machine-readable manifest.
