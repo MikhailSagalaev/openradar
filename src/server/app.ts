@@ -4351,7 +4351,7 @@ ${jsonForScript({
   });
   // Employers: who hires now, one page per company. What a guest may read, without contacts.
   const EMPLOYER_MIN_POSTS = 2;
-  let employersCache: { at: number; rows: EmployerSummary[] } | undefined;
+  let employersCache: { at: number; rows: EmployerSummary[]; hasMore: boolean } | undefined;
   app.get('/employers', rateLimit({ windowMs: 60_000, max: 60 }), async (c) => {
     if (!await canRead(c, runtime)) return c.redirect('/login?returnTo=/employers');
     const lang = resolveLang(c);
@@ -4375,9 +4375,12 @@ ${jsonForScript({
         })) ?? [];
         hasMore = rows.length > EMPLOYERS_PER_PAGE;
         employers = rows.slice(0, EMPLOYERS_PER_PAGE);
-        if (employersPage === 1) employersCache = { at: Date.now(), rows: employers };
+        if (employersPage === 1) employersCache = { at: Date.now(), rows: employers, hasMore };
       } else {
         employers = cachedAt.rows;
+        // The cached page must carry its own "more" flag: without it the paging link vanished
+        // for the whole cache window and the rest of the directory was unreachable from page 1.
+        hasMore = cachedAt.hasMore;
       }
     }
     if (viewer.tier === 'guest' && !getCookie(c, 'radar_session') && runtime.env.RADAR_LEAD_CACHE_SEC > 0) {
