@@ -1788,7 +1788,18 @@ ${jsonForScript({
     // The first screen ranks by quality; search queries rank by BM25 relevance.
     const defaultSort = query ? 'relevance' : 'score';
     const filters = parseFeedFilters(c, defaultSort, lang === 'ru' ? 'ru' : undefined);
-    const page = Math.max(1, Math.min(Math.floor(Number(c.req.query('page')) || 1), 100));
+    const requestedPage = Math.floor(Number(c.req.query('page')) || 1);
+    // The feed holds thousands of pages, but the old cap of 100 was applied by clamping the URL:
+    // ?page=101, ?page=500 and ?page=99999 all rendered page 100's fifty cards, and the "more"
+    // link on page 100 pointed back at itself. Deep offsets are costly, so anything past a
+    // bound is simply not content and answers 404. The bound must stay inside what the stores
+    // will actually serve: both clamp OFFSET to 10 000, so 200 pages of 50 is the last offset
+    // (9 950) they return honestly — beyond that they would answer page 201's rows again.
+    const FEED_MAX_PAGES = 200;
+    if (requestedPage > FEED_MAX_PAGES) {
+      return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 404);
+    }
+    const page = Math.max(1, requestedPage);
     const pageSize = 50;
 
     const viewer = await viewerFromRequest(c, runtime);
