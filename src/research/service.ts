@@ -266,3 +266,13 @@ export function datasetCsv(records: ResearchRecord[], now: Date = new Date()): s
   return `${CSV_COLUMNS.join(',')}\n${rows.join('\n')}\n`;
 }
 
+/**
+ * The newest `limit` rows of the dataset, for a reader that will not download 46 MB. The full
+ * file is the archive; a sample is what an agent or a crawler can actually fetch and quote.
+ */
+export function datasetCsvSample(csv: string, limit: number): string {
+  const [header, ...rows] = csv.split('\n');
+  const body = rows.filter(Boolean).slice(0, limit);
+  return `${header}\n${body.join('\n')}\n`;
+}
+
