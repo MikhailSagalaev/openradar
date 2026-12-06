@@ -3979,7 +3979,10 @@ ${jsonForScript({
         : [];
       // 14 236 employers carry three or more live vacancies; the old cap of 500 advertised
       // only the biggest ones and left the long tail unreachable through the sitemap.
-      const employers = runtime.env.RADAR_PUBLIC_READ ? ((await runtime.store.listEmployers?.({ limit: 5000, minPosts: 3 })) ?? []) : [];
+      // Employers with three or more live vacancies: 14 318 of them on the production data set.
+      // Both the old cap of 500 and the earlier 5 000 left part of that tail unreachable, so the
+      // limit sits above the measured count; the query itself is the real bound.
+      const employers = runtime.env.RADAR_PUBLIC_READ ? ((await runtime.store.listEmployers?.({ limit: 15000, minPosts: 3 })) ?? []) : [];
       const employerPaths = runtime.env.RADAR_PUBLIC_READ ? ['/employers', ...employers.map((e) => employerPath(e.key))] : [];
       const data: SitemapData = { at: Date.now(), now, leads, extraPaths: [...roles, ...employerPaths] };
       sitemapCache.set(runtime.store, data);
