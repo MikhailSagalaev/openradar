@@ -165,6 +165,28 @@ function configSummary(source: SourceRecord): string {
   return value ? String(value) : '—';
 }
 
+/**
+ * Absolute URLs of the catalogue, employer and research pages, read from the site's own
+ * static sitemap. Freshness-based submission never reaches them: an employer page appears
+ * when its first vacancy arrives and is not a new lead, so it needs its own announcement.
+ */
+async function staticSitemapUrls(base: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${base}/sitemaps/static.xml`, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) {
+      console.error(`Статический sitemap ответил HTTP ${res.status}: страницы не отправлены.`);
+      return [];
+    }
+    const xml = await res.text();
+    return [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)]
+      .map((match) => match[1]!.trim())
+      .filter((url) => url.startsWith(`${base}/`));
+  } catch (err) {
+    console.error(`Статический sitemap недоступен: ${(err as Error).message}.`);
+    return [];
+  }
+}
+
 async function withRuntime<T>(fn: (runtime: Runtime) => Promise<T> | T): Promise<T> {
   const runtime = await createRuntime();
   try {
@@ -328,7 +350,8 @@ function buildProgram(): Command {
     .option('--hours <n>', 'Window of freshly seen leads, in hours', '24')
     .option('--limit <n>', 'Maximum URLs to submit (IndexNow caps a batch at 10 000)', '5000')
     .option('--apply', 'Actually submit; without it the command only prints what would be sent')
-    .action(async (options: { hours: string; limit: string; apply?: boolean }) => {
+    .option('--pages', 'Also announce the catalogue, employer and research pages from /sitemaps/static.xml')
+    .action(async (options: { hours: string; limit: string; apply?: boolean; pages?: boolean }) => {
       const env = loadEnv();
       const key = env.RADAR_INDEXNOW_KEY;
       const site = env.RADAR_PUBLIC_URL;
@@ -361,8 +384,15 @@ function buildProgram(): Command {
           sort: 'new',
         });
         const base = site.replace(/\/$/, '');
-        const urls = leads.map((lead) => `${base}/leads/${lead.id}`);
-        console.log(`Лидов за ${hours} ч: ${leads.length}, URL к отправке: ${urls.length}.`);
+        const leadUrls = leads.map((lead) => `${base}/leads/${lead.id}`);
+        // Listings age out of the lead window but the catalogue, employer and research pages
+        // change on their own schedule and are never announced by freshness alone. Read the
+        // static sitemap so a new employer page reaches the index the day it appears.
+        const staticUrls = options.pages
+          ? await staticSitemapUrls(base)
+          : [];
+        const urls = [...new Set([...leadUrls, ...staticUrls])];
+        console.log(`Лидов за ${hours} ч: ${leads.length}, страниц каталога: ${staticUrls.length}, URL к отправке: ${urls.length}.`);
         if (!urls.length) return;
         if (!options.apply) {
           console.log('Пробный прогон. Первые 5:');
