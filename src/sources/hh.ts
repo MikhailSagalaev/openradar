@@ -114,6 +114,33 @@ function extractStack(item: HhVacancyItem): string[] {
   return [...detected];
 }
 
+// hh.ru pulls vacancies that were never filled in by a human: the description is
+// the site's own boilerplate ("Вакансия компании: ООО ...", "Создана: 17.11.2026",
+// "Регион: Волжск") rather than a job description. About 28% of active leads came
+// from those, and every one of them is a thin page that dilutes the index. Drop the
+// boilerplate lines and keep whatever real text is left; if nothing is left, the
+// lead still keeps its title, employer and city and stays usable.
+const HH_BOILERPLATE_PREFIXES = [
+  'Вакансия компании:',
+  'Создана:',
+  'Регион:',
+  'Предполагаемый уровень заработной платы',
+];
+
+export function stripHhBoilerplate(text: string): string {
+  const kept = text
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return true;
+      return !HH_BOILERPLATE_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return kept || text.trim();
+}
+
 function normalizeHhCurrency(currency?: string | null): string {
   if (!currency) return 'RUB';
   const upper = currency.toUpperCase().trim();
@@ -266,7 +293,7 @@ export const hhSource: SourceAdapter = {
 
       const rawText = sections.length ? `${title}\n\n${sections.join('\n\n')}` : title;
       // Compliance with 152-FZ (mask phone numbers and personal emails)
-      const text = rawText;
+      const text = stripHhBoilerplate(rawText);
 
       const itemUrl = item.alternate_url || item.url || `https://hh.ru/vacancy/${item.id}`;
 
