@@ -3963,7 +3963,9 @@ ${jsonForScript({
             ...snapshots.flatMap((s) => [`/research/${s.period}`, `/en/research/${s.period}`]),
           ]
         : [];
-      const employers = runtime.env.RADAR_PUBLIC_READ ? ((await runtime.store.listEmployers?.({ limit: 500, minPosts: 3 })) ?? []) : [];
+      // 14 236 employers carry three or more live vacancies; the old cap of 500 advertised
+      // only the biggest ones and left the long tail unreachable through the sitemap.
+      const employers = runtime.env.RADAR_PUBLIC_READ ? ((await runtime.store.listEmployers?.({ limit: 5000, minPosts: 3 })) ?? []) : [];
       const employerPaths = runtime.env.RADAR_PUBLIC_READ ? ['/employers', ...employers.map((e) => employerPath(e.key))] : [];
       const data: SitemapData = { at: Date.now(), now, leads, extraPaths: [...roles, ...employerPaths] };
       sitemapCache.set(runtime.store, data);
