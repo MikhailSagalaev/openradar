@@ -35,7 +35,9 @@ function makeLead(overrides: Partial<Lead> = {}): Lead {
     id: 'og-lead-1',
     sourceId: 'source-1',
     title: 'Разработчик frontend',
-    text: '#вакансия frontend Компания: Яндекс Лавка',
+    text: '#вакансия frontend Компания: Яндекс Лавка\nИщем фронтенд-разработчика на витрину магазина: '
+      + 'React, TypeScript, работа с дизайн-системой и код-ревью. Команда продуктовой разработки, '
+      + 'гибридный формат, задачи обсуждаются в чате. В отклике нужны примеры похожих проектов.',
     url: 'https://example.com/1',
     type: 'job',
     status: 'new',

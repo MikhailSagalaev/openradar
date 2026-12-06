@@ -141,6 +141,9 @@ const envSchema = z.object({
   RADAR_JOB_TTL_DAYS: z.coerce.number().int().nonnegative().default(30),
   // Index gate on leadQuality (0–4 checks). 0 disables it. Default: at least three real signals.
   RADAR_INDEXABLE_MIN_QUALITY: z.coerce.number().int().min(0).max(4).default(3),
+  // Fewer characters of body text than this and the page is a headline, not a post: it leaves
+  // the index and the sitemap. 0 disables the floor. See `indexableMinText`.
+  RADAR_INDEXABLE_MIN_TEXT: z.coerce.number().int().nonnegative().default(200),
   // Per-IP requests per minute on public GETs. Limiters live in process memory: each process counts on its own.
   RADAR_FEED_RATE_PER_MIN: z.coerce.number().int().positive().default(120),
   RADAR_RSS_RATE_PER_MIN: z.coerce.number().int().positive().default(60),

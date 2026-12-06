@@ -1028,6 +1028,7 @@ export class MemoryStore implements Store {
           atsCompanies: source?.kind === 'ats' && Array.isArray(companies)
             ? companies.filter((entry): entry is string => typeof entry === 'string')
             : undefined,
+          textLength: (lead.text ?? '').replace(/\s+/g, ' ').trim().length,
         };
       });
   }

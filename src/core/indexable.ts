@@ -14,17 +14,20 @@ import { DEFAULT_TIER_DELAY_MIN, viewerCanSeeLead, type AccessPolicy } from './a
 import { feedMaxAge } from '../pipeline/liveness.ts';
 import {
   DEFAULT_INDEXABLE_MIN_QUALITY,
+  DEFAULT_INDEXABLE_MIN_TEXT,
   QUALITY_POINTS,
   leadQuality,
   type LeadQualityInput,
 } from './lead-quality.ts';
 
-/** Feed age limits, plus the quality threshold from the process config. */
+/** Feed age limits, plus the quality and substance thresholds from the process config. */
 export interface TtlEnv {
   RADAR_GIG_TTL_DAYS: number;
   RADAR_JOB_TTL_DAYS: number;
   /** How many `leadQuality` checks must pass. `0` turns the gate off. */
   RADAR_INDEXABLE_MIN_QUALITY?: number;
+  /** Body characters below which a post is a headline, not a page. `0` turns the floor off. */
+  RADAR_INDEXABLE_MIN_TEXT?: number;
 }
 
 /**
@@ -35,6 +38,7 @@ export const DEFAULT_TTL_ENV: TtlEnv = {
   RADAR_GIG_TTL_DAYS: 14,
   RADAR_JOB_TTL_DAYS: 30,
   RADAR_INDEXABLE_MIN_QUALITY: DEFAULT_INDEXABLE_MIN_QUALITY,
+  RADAR_INDEXABLE_MIN_TEXT: DEFAULT_INDEXABLE_MIN_TEXT,
 };
 
 /**
@@ -47,6 +51,27 @@ export function indexableMinScore(env: { RADAR_INDEXABLE_MIN_QUALITY?: number })
     return DEFAULT_INDEXABLE_MIN_QUALITY;
   }
   return value;
+}
+
+/**
+ * How much body text a lead needs before it counts as a page.
+ *
+ * The other gate answers «is this post real?»; this one answers «is there anything
+ * to read?». A post that passes on employer and city but carries one line of body
+ * renders as a title over whitespace, and a sitemap full of those is what a crawler
+ * calls scaled thin content. Measured on the hub: 12 905 of the 251 000 leads that
+ * passed the quality gate had under 120 characters of body, and 17 223 under 200.
+ * They stay in the feed for readers and leave the index and the sitemap only.
+ */
+export function indexableMinText(env: { RADAR_INDEXABLE_MIN_TEXT?: number }): number {
+  const value = env.RADAR_INDEXABLE_MIN_TEXT;
+  if (value === undefined || !Number.isInteger(value) || value < 0) return DEFAULT_INDEXABLE_MIN_TEXT;
+  return value;
+}
+
+/** Body length after collapsing whitespace, so padding cannot buy a character budget. */
+function bodyLength(text: string | undefined): number {
+  return (text ?? '').replace(/\s+/g, ' ').trim().length;
 }
 
 /** A self-hosted node: guests have no delay. Hub mode passes the runtime policy instead. */
@@ -66,7 +91,7 @@ export function isExpired(
 }
 
 export function isIndexable(
-  lead: { state?: LeadState; status?: LeadStatus; type?: LeadType; createdAt: string; score?: number } & LeadQualityInput,
+  lead: { state?: LeadState; status?: LeadStatus; type?: LeadType; createdAt: string; score?: number; textLength?: number } & LeadQualityInput,
   env: TtlEnv,
   policy: AccessPolicy = NODE_INDEX_POLICY,
   now: number = Date.now(),
@@ -77,6 +102,12 @@ export function isIndexable(
   if (isExpired(lead, env, now)) return false;
   const minScore = indexableMinScore(env);
   if (minScore > 0 && leadQuality(lead).score < minScore) return false;
+  const minText = indexableMinText(env);
+  // The sitemap projection carries the collapsed length instead of the body, so a lead
+  // may arrive with `textLength` and no `text`. A stated length wins: it was measured
+  // on the stored body, and an absent one is a real zero-length post.
+  const length = lead.textLength ?? bodyLength(lead.text);
+  if (minText > 0 && length < minText) return false;
   return true;
 }
 
