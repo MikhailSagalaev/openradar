@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { SCORE_DECAY_PER_HOUR, type Store } from '../core/store.ts';
 import { digestMoney } from '../core/subscriptions.ts';
 import { qualityFlagsOf } from '../core/quality.ts';
@@ -11,6 +13,8 @@ export interface DigestDeps {
   env: Env;
   logger: Logger;
   fetchImpl: typeof fetch;
+  /** Overrides the watermark file, mainly for tests. */
+  stateFile?: string;
 }
 
 export interface DigestSummary {
@@ -41,7 +45,44 @@ const MAX_TITLE = 110;
 const BLOCKED_FLAGS = new Set(['channel_ad', 'digest', 'mlm', 'mystery_shopper']);
 const EXCLUDED_STATUSES = new Set(['rejected', 'failed', 'duplicate', 'applied', 'in_work']);
 
-let lastDigestAt: number | undefined;
+/**
+ * The interval has to survive deploys: every release restarts the app container, and an
+ * in-memory watermark alone would push the next digest another full interval away.
+ * `./data:/app/data` is a persistent volume in docker-compose.yml.
+ */
+const memoryWatermarks = new Map<string, number>();
+
+function statePath(deps: Pick<DigestDeps, 'stateFile'>): string {
+  return deps.stateFile?.trim() || join(process.cwd(), 'data', 'digest-state.json');
+}
+
+async function readDigestAt(deps: DigestDeps): Promise<number | undefined> {
+  const path = statePath(deps);
+  let persisted: number | undefined;
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as { lastDigestAt?: unknown };
+    if (typeof parsed.lastDigestAt === 'number' && Number.isFinite(parsed.lastDigestAt) && parsed.lastDigestAt <= Date.now()) {
+      persisted = parsed.lastDigestAt;
+    }
+  } catch {
+    // No file yet, or a truncated write: the in-memory value still applies.
+  }
+  const remembered = memoryWatermarks.get(path);
+  return Math.max(persisted ?? 0, remembered ?? 0) || undefined;
+}
+
+async function writeDigestAt(deps: DigestDeps, at: number): Promise<void> {
+  const path = statePath(deps);
+  memoryWatermarks.set(path, at);
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify({ lastDigestAt: at }), 'utf8');
+  } catch (error) {
+    deps.logger.warn('digest state write failed; keeping watermark in memory', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 function publicBase(env: Pick<Env, 'RADAR_PUBLIC_URL'>): string {
   return (env.RADAR_PUBLIC_URL || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
@@ -262,6 +303,10 @@ export async function sendDigestNow(deps: DigestDeps, hours: number, options: Se
     });
     return { sent: false, leads: leads.length, messages: sent, skipped: 'send_failed' };
   }
+  // A manual run to the configured group shares the watermark with the scheduler,
+  // so the next automatic digest is due two hours after the actual send, not after
+  // a restart. A --chat probe to another group must not delay the configured one.
+  if (!options.dryRun && chatId === deps.env.RADAR_DIGEST_CHAT_ID) await writeDigestAt(deps, Date.now());
   deps.logger.info('digest sent', { leads: leads.length, messages: sent, chatId });
   return { sent: true, leads: leads.length, messages: sent };
 }
@@ -274,15 +319,16 @@ export async function sendDigestNow(deps: DigestDeps, hours: number, options: Se
 export async function runDigestIfDue(deps: DigestDeps): Promise<DigestSummary> {
   const hours = deps.env.RADAR_DIGEST_INTERVAL_HOURS;
   const now = Date.now();
+  const lastDigestAt = await readDigestAt(deps);
   if (lastDigestAt === undefined) {
-    lastDigestAt = now;
+    // First run only sets the baseline, so a fresh deploy does not resend history.
+    await writeDigestAt(deps, now);
     return { sent: false, leads: 0, skipped: 'not_due' };
   }
   if (now - lastDigestAt < hours * 3_600_000) return { sent: false, leads: 0, skipped: 'not_due' };
 
   // The watermark advances only after a successful send: a failed window is retried, not lost.
   const summary = await sendDigestNow(deps, hours);
-  if (summary.skipped === 'not_configured' || summary.skipped === 'nothing_new') lastDigestAt = now;
-  if (summary.sent) lastDigestAt = now;
+  if (summary.skipped === 'not_configured' || summary.skipped === 'nothing_new') await writeDigestAt(deps, now);
   return summary;
 }
