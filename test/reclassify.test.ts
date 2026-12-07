@@ -41,4 +41,17 @@ describe('reclassify corrects directions stored under older classifier rules', (
     expect(summary.changed).toBe(0);
     expect((await store.getLead('backend'))?.direction).toBe('backend');
   });
+
+  it('does not apply a promotion the classifier is noisy about unless asked to', async () => {
+    // A dry run over the hub proposed 1 141 changes, including «Occupational Therapist» → support
+    // and «Enterprise Brand Leader» → architect. By default only false IT directions are demoted.
+    const store = await storeWith([
+      { id: 'therapist', title: 'New Mexico Licensed Occupational Therapist', direction: 'other', type: 'job' },
+      { id: 'furniture', title: 'Выездной дизайнер мебели (кухни, шкафы)', direction: 'design', type: 'job' },
+    ]);
+    const summary = await reclassifyLeads(store, { days: 30, apply: true, demoteOnly: true });
+    expect(summary.changed).toBe(1);
+    expect((await store.getLead('therapist'))?.direction).toBe('other');
+    expect((await store.getLead('furniture'))?.direction).toBe('other');
+  });
 });

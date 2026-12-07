@@ -836,12 +836,14 @@ function buildProgram(): Command {
     .option('--days <n>', 'Leads created in the last N days', '30')
     .option('--limit <n>', 'At most this many newest leads', '20000')
     .option('--apply', 'Actually write the corrected direction (default: dry run)')
-    .action(async (options: { days: string; limit: string; apply?: boolean }) => {
+    .option('--all', 'Also apply proposals that do not demote a false IT direction (default: demotions only)')
+    .action(async (options: { days: string; limit: string; apply?: boolean; all?: boolean }) => {
       await withRuntime(async (runtime) => {
         const summary = await reclassifyLeads(runtime.store, {
           days: Number(options.days) || 30,
           limit: Number(options.limit) || 20_000,
           apply: options.apply === true,
+          demoteOnly: options.all !== true,
         });
         console.log(`Проверено: ${summary.checked}, изменится: ${summary.changed}${options.apply ? '' : ' (dry run)'}`);
         if (summary.samples.length) {
