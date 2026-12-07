@@ -13,6 +13,7 @@ import { scoreSource } from '../core/source-quality.ts';
 import { fillEmployers } from '../pipeline/reemployers.ts';
 import { rescoreLeads } from '../pipeline/rescore.ts';
 import { refilterLeads } from '../pipeline/refilter.ts';
+import { reclassifyLeads } from '../pipeline/reclassify.ts';
 import { detectSilentDrops } from '../core/source-health.ts';
 import { auditSourceRobots, robotsMarkdown } from '../pipeline/robots-audit.ts';
 import { PollRunner } from '../pipeline/runner.ts';
@@ -825,6 +826,26 @@ function buildProgram(): Command {
         console.log(`Проверено: ${summary.checked}, совпало: ${summary.matched}, отклонено: ${summary.rejected}${options.apply ? '' : ' (dry run)'}`);
         if (summary.samples.length) {
           console.log(table(['Причина', 'Заголовок'], summary.samples.map((s) => [s.reasons.join(','), s.title.slice(0, 90)])));
+        }
+      });
+    });
+
+  program
+    .command('reclassify')
+    .description('Re-run the direction classifier over stored leads; dry run unless --apply')
+    .option('--days <n>', 'Leads created in the last N days', '30')
+    .option('--limit <n>', 'At most this many newest leads', '20000')
+    .option('--apply', 'Actually write the corrected direction (default: dry run)')
+    .action(async (options: { days: string; limit: string; apply?: boolean }) => {
+      await withRuntime(async (runtime) => {
+        const summary = await reclassifyLeads(runtime.store, {
+          days: Number(options.days) || 30,
+          limit: Number(options.limit) || 20_000,
+          apply: options.apply === true,
+        });
+        console.log(`Проверено: ${summary.checked}, изменится: ${summary.changed}${options.apply ? '' : ' (dry run)'}`);
+        if (summary.samples.length) {
+          console.log(table(['Было', 'Станет', 'Заголовок'], summary.samples.map((s) => [s.from, s.to, s.title.slice(0, 80)])));
         }
       });
     });
