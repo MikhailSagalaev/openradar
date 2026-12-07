@@ -152,7 +152,9 @@ describe('SEO catalog pages', () => {
     const sitemap = renderSitemapXml('https://openradar.fun');
     expect(sitemap).toContain('<loc>https://openradar.fun/</loc>');
     expect(sitemap).toContain('<loc>https://openradar.fun/catalog/zakazy-na-razrabotku</loc>');
-    expect(robots).not.toContain('Disallow: /leads/');
+    // Lead pages must stay crawlable; only the null placeholder is disallowed.
+    const leadRules = new Set(robots.split('\n').filter((line) => line.startsWith('Disallow: /leads')));
+    expect([...leadRules]).toEqual(['Disallow: /leads/null']);
     expect(robots).toContain('Disallow: /admin');
     expect(sitemap).toContain('<loc>https://openradar.fun/about</loc>');
     expect(sitemap).toContain('<loc>https://openradar.fun/faq</loc>');

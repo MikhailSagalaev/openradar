@@ -2340,6 +2340,11 @@ export function renderRobotsTxt(baseUrl: string): string {
   // AI answer engines are named explicitly: the wildcard already allows them, but an explicit
   // group is what their operators audit, and Google-Extended governs Gemini/Gemma training use.
   // Being citable is the point of this site, so nothing here is disallowed for AI crawlers.
+  // /leads/null is not a page and never was: no template emits it, the sitemap does not list
+  // it and 40 sampled lead pages carry no such link. Meta's webindexer nevertheless requested
+  // it 943 times in a day with a lead page as the referer, and nginx answers 410. A Disallow
+  // on a path that does not exist cannot hide content, and it stops the crawler spending its
+  // budget on a URL only it knows about.
   const privateRoutes = `Disallow: /sources/new
 Disallow: /sources/catalog
 Disallow: /sources/*/edit
@@ -2347,7 +2352,8 @@ Disallow: /api
 Disallow: /admin
 Disallow: /me
 Disallow: /login
-Disallow: /submit`;
+Disallow: /submit
+Disallow: /leads/null`;
   const aiAgents = [
     'GPTBot',
     'OAI-SearchBot',
