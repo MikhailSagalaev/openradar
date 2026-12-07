@@ -377,7 +377,11 @@ async function runWrite(
 }
 
 /** JSON-RPC methods handleMcpRequest answers (plus the client's initialized notification). */
-const MCP_METHODS = new Set(['initialize', 'ping', 'tools/list', 'tools/call', 'notifications/initialized']);
+const MCP_METHODS = new Set([
+  'initialize', 'ping', 'tools/list', 'tools/call', 'notifications/initialized',
+  // Standard capability probes answered with empty lists: a client checks them on connect.
+  'resources/list', 'resources/templates/list', 'prompts/list', 'logging/setLevel',
+]);
 const MCP_TOOL_NAMES = new Set(MCP_TOOLS.map((tool) => tool.name));
 
 /**
@@ -387,7 +391,14 @@ const MCP_TOOL_NAMES = new Set(MCP_TOOLS.map((tool) => tool.name));
  */
 export function mcpUsageDetail(body: unknown): string {
   const rpc = (body && typeof body === 'object' ? body : {}) as { method?: unknown; params?: unknown };
-  const method = typeof rpc.method === 'string' && MCP_METHODS.has(rpc.method) ? rpc.method : 'unknown';
+  const raw = typeof rpc.method === 'string' ? rpc.method : '';
+  const method = MCP_METHODS.has(raw) ? raw : null;
+  if (!method) {
+    // Name the method that missed the allowlist, but only when it looks like one: this is how
+    // we learn what clients actually probe (resources/list, completion/complete, …) instead of
+    // counting an anonymous "unknown". Anything exotic stays collapsed.
+    return raw.length <= 48 && /^[a-z]+(?:\/[a-z]+){0,2}$/.test(raw) ? `unknown:${raw}` : 'unknown';
+  }
   if (method !== 'tools/call') return method;
   const params = rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params) ? (rpc.params as { name?: unknown }) : {};
   const name = typeof params.name === 'string' && MCP_TOOL_NAMES.has(params.name) ? params.name : 'unknown';
@@ -431,6 +442,14 @@ export async function handleMcpRequest(req: McpRequest, backend: McpBackend, opt
   }
   if (req.method === 'ping') return { jsonrpc: '2.0', id, result: {} };
   if (req.method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } };
+  // A client probes the standard capability lists while connecting. Measured on the hub:
+  // 2 466 calls in a week landed in `unknown`, and an empty list is what makes a client treat
+  // the server as healthy instead of broken. We advertise no resources and no prompts, so the
+  // honest answer is an empty list, not -32601.
+  if (req.method === 'resources/list') return { jsonrpc: '2.0', id, result: { resources: [] } };
+  if (req.method === 'resources/templates/list') return { jsonrpc: '2.0', id, result: { resourceTemplates: [] } };
+  if (req.method === 'prompts/list') return { jsonrpc: '2.0', id, result: { prompts: [] } };
+  if (req.method === 'logging/setLevel') return { jsonrpc: '2.0', id, result: {} };
   if (req.method !== 'tools/call') return fail(id, -32601, `Unsupported method: ${req.method}`);
 
   const name = req.params?.name;

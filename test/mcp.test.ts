@@ -344,7 +344,16 @@ describe('MCP server', () => {
 
   it('rejects unknown tools and methods', async () => {
     expect((await call('verify_lead_url', { lead_id: 'lead-go' })).error?.code).toBe(-32601);
-    const resp = (await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/list' }, backend)) as Content;
+    const resp = (await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'completion/complete' }, backend)) as Content;
     expect(resp.error?.code).toBe(-32601);
+  });
+
+  it('answers the standard capability probes with empty lists instead of an error', async () => {
+    // Clients probe these on connect; -32601 made a healthy server look broken.
+    const resources = (await handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'resources/list' }, backend)) as Content;
+    expect(resources.error).toBeUndefined();
+    expect((resources.result as { resources: unknown[] }).resources).toEqual([]);
+    const prompts = (await handleMcpRequest({ jsonrpc: '2.0', id: 5, method: 'prompts/list' }, backend)) as Content;
+    expect((prompts.result as { prompts: unknown[] }).prompts).toEqual([]);
   });
 });
