@@ -1,4 +1,5 @@
 import { classifyRole } from '../research/derive.ts';
+import { FEED_PRIORITY_DIRECTIONS } from '../core/feed-priority.ts';
 import type { Store } from '../core/store.ts';
 
 export interface ReclassifySummary {
@@ -20,19 +21,26 @@ export interface ReclassifySummary {
  */
 export async function reclassifyLeads(
   store: Store,
-  options: { days?: number; limit?: number; apply?: boolean } = {},
+  options: { days?: number; limit?: number; apply?: boolean; demoteOnly?: boolean } = {},
 ): Promise<ReclassifySummary> {
   const days = Math.max(1, options.days ?? 30);
   const limit = Math.max(1, Math.min(options.limit ?? 20_000, 200_000));
   const createdAfter = new Date(Date.now() - days * 86_400_000).toISOString();
   const leads = await store.listLeads({ limit, createdAfter });
   const summary: ReclassifySummary = { checked: 0, changed: 0, samples: [] };
+  const priority = new Set<string>(FEED_PRIORITY_DIRECTIONS);
 
   for (const lead of leads) {
     if (lead.state && lead.state !== 'active') continue;
     summary.checked++;
     const direction = classifyRole(lead.type ?? 'gig', lead.title, lead.text ?? '', lead.skills);
     if (direction === lead.direction) continue;
+    // A dry run over 4 871 leads proposed 1 141 changes, and many went the wrong way: an
+    // occupational therapist became `support`, a brand leader became `architect`. The classifier
+    // is confident about physical work, which is the defect this job exists for, and noisy about
+    // English business titles. So the default only demotes a false IT direction to `other` and
+    // leaves every other proposal for a human to read in the dry run.
+    if (options.demoteOnly !== false && !(lead.direction && priority.has(lead.direction) && direction === 'other')) continue;
     summary.changed++;
     if (summary.samples.length < 10) {
       summary.samples.push({ id: lead.id, title: lead.title, from: lead.direction ?? '-', to: direction });
