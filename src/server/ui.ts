@@ -5330,11 +5330,16 @@ function renderSubscriptions(data: NonNullable<ProfilePageData['subscriptions']>
       : 'Telegram';
     const state = s.paused
       ? `<span class="text-warn">${ru ? 'на паузе' : 'paused'}</span>`
-      : s.lastError
-        ? `<span class="text-warn" title="${escapeHtml(s.lastError)}">${ru ? `ошибка доставки (${s.failures})` : `delivery failed (${s.failures})`}</span>`
-        : s.lastSentAt
-          ? `${ru ? 'последняя отправка' : 'last sent'} ${formatRelative(s.lastSentAt, lang)}`
-          : (ru ? 'ждёт новых заказов' : 'waiting for new leads');
+      // A Telegram subscription without a linked chat never sends: the row said it was
+      // "waiting for new leads", which reads as healthy. Measured on the hub: 23 subscriptions
+      // across 14 accounts, none with a linked chat, and not one delivery ever attempted.
+      : s.channel === 'telegram' && !data.telegramLinked
+        ? `<span class="text-warn">${ru ? 'Telegram не привязан — доставки не будет' : 'Telegram not linked — nothing will be sent'}</span>`
+        : s.lastError
+          ? `<span class="text-warn" title="${escapeHtml(s.lastError)}">${ru ? `ошибка доставки (${s.failures})` : `delivery failed (${s.failures})`}</span>`
+          : s.lastSentAt
+            ? `${ru ? 'последняя отправка' : 'last sent'} ${formatRelative(s.lastSentAt, lang)}`
+            : (ru ? 'ждёт новых заказов' : 'waiting for new leads');
     const secret = s.channel === 'webhook' && s.secret
       ? `<details class="small"><summary>${ru ? 'Секрет подписи' : 'Signing secret'}</summary><code>${escapeHtml(s.secret)}</code><div class="muted">${ru ? 'Заголовок X-OpenRadar-Signature: sha256=HMAC(секрет, «X-OpenRadar-Timestamp.тело»).' : 'X-OpenRadar-Signature: sha256=HMAC(secret, "X-OpenRadar-Timestamp.body").'}</div></details>`
       : '';
@@ -5352,8 +5357,11 @@ function renderSubscriptions(data: NonNullable<ProfilePageData['subscriptions']>
       </div>
     </div>`;
   }).join('');
+  const unlinkedTelegram = !data.telegramLinked && data.botAvailable
+    && data.list.some((s) => s.channel === 'telegram' && !s.paused);
   return `<h2 id="subscriptions">${ru ? 'Подписки' : 'Subscriptions'}</h2>
   ${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ''}
+  ${unlinkedTelegram ? `<p class="notice text-warn">${ru ? 'Telegram не привязан: подписки существуют, но отправляться некуда. Нажмите кнопку выше — бот привяжет чат к аккаунту.' : 'Telegram is not linked: the subscriptions exist but there is nowhere to send them. Use the button above to link a chat.'}</p>` : ''}
   ${telegram}
   ${rows || `<p class="muted">${ru ? 'Подписок нет. Выберите в ленте фильтры или запрос и нажмите «Следить»: новые заказы будут приходить сюда раз в 15 минут.' : 'No subscriptions. Set filters or a search in the feed and press Follow: new leads arrive every 15 minutes.'}</p>`}`;
 }
