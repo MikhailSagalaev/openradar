@@ -28,14 +28,18 @@ export async function reclassifyLeads(
   const createdAfter = new Date(Date.now() - days * 86_400_000).toISOString();
   const summary: ReclassifySummary = { checked: 0, changed: 0, samples: [] };
   const priority = new Set<string>(FEED_PRIORITY_DIRECTIONS);
-  // The store serves at most 5 000 rows per call, so a single listLeads({limit}) only ever saw
-  // the newest slice: measured on the hub, 253 917 active leads existed in the window and the
-  // first run read 5 000 of them, leaving 346 furniture designers untouched. Page through it.
+  // The store serves at most 5 000 rows per call AND clamps OFFSET to 10 000, so offset paging
+  // walked in circles: the first full run reported 282 671 rows checked while only the newest
+  // 15 000 were ever seen, and furniture designers beyond that slice kept direction=design.
+  // Page by the feed's own order instead: newest first, the oldest row of a page is the cursor.
   const pageSize = 5_000;
+  let cursor: string | undefined;
+  let processed = 0;
 
-  for (let offset = 0; offset < limit; offset += pageSize) {
-    const leads = await store.listLeads({ limit: pageSize, offset, createdAfter });
+  while (processed < limit) {
+    const leads = await store.listLeads({ limit: pageSize, createdAfter, createdBefore: cursor });
     if (!leads.length) break;
+    processed += leads.length;
     for (const lead of leads) {
       if (lead.state && lead.state !== 'active') continue;
       summary.checked++;
@@ -53,6 +57,12 @@ export async function reclassifyLeads(
       }
       if (options.apply) await store.setLeadDirection?.(lead.id, direction);
     }
+    // `createdBefore` is inclusive, so the next page starts one millisecond earlier: otherwise a
+    // page whose rows share a timestamp is served again and the same leads are counted twice.
+    const oldest = leads[leads.length - 1]?.createdAt;
+    const next = oldest ? new Date(Date.parse(oldest) - 1).toISOString() : undefined;
+    if (!next || next === cursor) break;
+    cursor = next;
   }
   return summary;
 }
