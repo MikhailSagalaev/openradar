@@ -564,6 +564,11 @@ export interface Store extends HubStore {
   markDecisionApplied?(leadId: string, applied: string): Promise<void>;
   /** Fills empty/other research direction from a sure model answer: data, not a feed action. */
   applyLeadDirection?(leadId: string, direction: string): Promise<void>;
+  /**
+   * Overwrites the stored direction unconditionally: the reclassify job corrects leads whose
+   * direction came from older classifier rules (a furniture designer stored as `design`).
+   */
+  setLeadDirection?(leadId: string, direction: string): Promise<void>;
   /** Fills seniority grade when column is empty or from model decision. */
   applyLeadGrade?(leadId: string, grade: string): Promise<void>;
   /** Fills workplace only when the column is still empty (rules win when they already wrote one). */
