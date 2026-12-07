@@ -38,6 +38,16 @@ export async function postJsonText(
   }
 }
 
+/**
+ * A busy board answers these for a moment; they are not a verdict on the URL.
+ * 503 and 504 are deliberately absent: 503 means the service is down (a retry just burns the
+ * tick) and 504 is our own gateway timeout, already bounded by timeoutMs.
+ */
+const RETRYABLE_STATUS = new Set([429, 502]);
+const MAX_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 1_000;
+const MAX_RETRY_WAIT_MS = 5_000;
+
 export async function fetchText(
   ctx: PollContext,
   initialUrl: string,
@@ -57,6 +67,7 @@ export async function fetchText(
 
   let currentUrl = initialUrl;
   let redirects = 0;
+  let attempt = 0;
   const maxRedirects = 5;
 
   const controller = new AbortController();
@@ -93,6 +104,20 @@ export async function fetchText(
       }
 
       if (!response.ok) {
+        // A 502 from a busy board is transient: measured on the hub, hh.ru answered 502 to
+        // 1 344 polls in a day, in bursts of ~110 a minute, while the very same URLs answered
+        // 200 minutes later. Without a retry every one of those became a failed run and the
+        // source lost its poll. Retry-After is honoured when the board sends it.
+        if (RETRYABLE_STATUS.has(response.status) && attempt < MAX_ATTEMPTS) {
+          const retryAfter = Number(response.headers.get('retry-after'));
+          const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, MAX_RETRY_WAIT_MS)
+            : Math.min(RETRY_DELAY_MS * 2 ** attempt, MAX_RETRY_WAIT_MS);
+          attempt++;
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+          if (controller.signal.aborted) throw new Error(`HTTP ${response.status} for ${currentUrl}`);
+          continue;
+        }
         throw new Error(`HTTP ${response.status} for ${currentUrl}`);
       }
 
