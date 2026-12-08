@@ -144,25 +144,32 @@ export function detectPaymentPeriod(text: string, defaultType: 'job' | 'gig' = '
     return 'hourly';
   }
 
-  if (
+  const monthly =
+    lower.includes('/мес') ||
+    lower.includes('в месяц') ||
+    lower.includes('за месяц') ||
+    lower.includes('месячного') ||
+    lower.includes('месячная') ||
+    lower.includes('месячный') ||
+    lower.includes('monthly') ||
+    lower.includes('оклад') ||
+    lower.includes('/mo');
+
+  // An explicit project marker only wins when the text does not also name a
+  // monthly period. Vacancy boilerplate like "фикс+KPI" or "под ключ" next to
+  // "2 раза в месяц" describes a monthly salary, not a one-off project budget.
+  if (!monthly && (
     lower.includes('за проект') ||
     lower.includes('за заказ') ||
     lower.includes('за весь проект') ||
     lower.includes('под ключ') ||
     lower.includes('fixed') ||
     lower.includes('фикс')
-  ) {
+  )) {
     return 'fixed';
   }
 
-  if (
-    lower.includes('/мес') ||
-    lower.includes('в месяц') ||
-    lower.includes('за месяц') ||
-    lower.includes('monthly') ||
-    lower.includes('оклад') ||
-    lower.includes('/mo')
-  ) {
+  if (monthly) {
     return 'monthly';
   }
 
