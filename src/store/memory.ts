@@ -43,7 +43,7 @@ import { computeSalaryMedians } from '../core/salary-sanity.ts';
 import { normalizeSalary } from '../core/salary.ts';
 import { MIN_CONFIDENCE, type ModelFacts } from '../research/model.ts';
 import { countFailedInRow } from '../core/source-health.ts';
-import { feedPriorityRank } from '../core/feed-priority.ts';
+import { feedPriorityRank, feedRankScore } from '../core/feed-priority.ts';
 import type { SourceFlowStats } from '../core/source-health.ts';
 import type { SubscriptionRecord } from '../core/subscriptions.ts';
 import type { VisaSponsorNote } from '../research/visa-sponsors.ts';
@@ -1132,7 +1132,7 @@ export class MemoryStore implements Store {
         // Same order as Postgres: the directions the site is about first, then the hot rank.
         const priority = feedPriorityRank(a.direction) - feedPriorityRank(b.direction);
         if (priority !== 0) return priority;
-        const ranked = (l: Lead) => l.score - ((now - Date.parse(l.createdAt)) / 3_600_000) * SCORE_DECAY_PER_HOUR;
+        const ranked = (l: Lead) => feedRankScore(l) - ((now - Date.parse(l.createdAt)) / 3_600_000) * SCORE_DECAY_PER_HOUR;
         if (ranked(a) !== ranked(b)) return ranked(b) - ranked(a);
       }
       if (options.sort === 'budget' && usd(a) !== usd(b)) return usd(b) - usd(a);
