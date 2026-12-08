@@ -49,6 +49,14 @@ export interface McpBackend {
   getResearchIndex?(options?: { scope?: "all" | "ru" | "intl" }): Promise<unknown>;
 }
 
+/** MCP tool annotations (2025-06-18): clients use these to decide when to ask for confirmation. */
+export interface McpToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
+
 export interface McpTool {
   name: string;
   description: string;
@@ -57,9 +65,25 @@ export interface McpTool {
     properties: Record<string, unknown>;
     required?: string[];
   };
+  annotations?: McpToolAnnotations;
 }
 
-export const MCP_TOOLS: McpTool[] = [
+const READ_ONLY_ANNOTATIONS: McpToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+};
+
+// None of the write tools deletes data; each writes on a confirmed second call.
+const WRITE_ANNOTATIONS: McpToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+const MCP_TOOL_DEFINITIONS: McpTool[] = [
   {
     name: 'search_leads',
     description:
@@ -235,6 +259,11 @@ export const MCP_TOOLS: McpTool[] = [
     },
   },
 ];
+
+export const MCP_TOOLS: McpTool[] = MCP_TOOL_DEFINITIONS.map((tool) => ({
+  ...tool,
+  annotations: WRITE_TOOLS.has(tool.name) ? WRITE_ANNOTATIONS : READ_ONLY_ANNOTATIONS,
+}));
 
 /** Saved searches of the caller, when the caller is a signed user (a personal token). */
 export interface McpSubscriptions {
