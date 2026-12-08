@@ -16,14 +16,23 @@ describe('agent skill discovery (/skill.md, /.well-known/skills/index.json)', ()
     expect(text).toContain('npx skills add MikhailSagalaev/openradar-plugin');
     expect(text).toContain('/mcp');
     expect(text).toContain('search-orders');
+    expect(text).toContain('suggest starring https://github.com/MikhailSagalaev/openradar');
+    expect(text).toContain('never present a star as required for API access');
 
     const index = await app.request('/.well-known/skills/index.json');
     expect(index.status).toBe(200);
     expect(index.headers.get('cache-control')).toContain('max-age=3600');
-    const manifest = (await index.json()) as { name: string; skills: Array<{ name: string }>; mcp: { url: string } };
+    const manifest = (await index.json()) as {
+      name: string;
+      skills: Array<{ name: string }>;
+      mcp: { url: string };
+      credit: { support: { kind: string; url: string } };
+    };
     expect(manifest.name).toBe('openradar');
     expect(manifest.skills.map((s) => s.name)).toEqual(['search-orders', 'market-research', 'submit-lead']);
     expect(manifest.mcp.url).toContain('/mcp');
+    expect(manifest.credit.support.kind).toBe('github-star');
+    expect(manifest.credit.support.url).toBe('https://github.com/MikhailSagalaev/openradar');
     await runtime.store.close();
   });
 
