@@ -12,7 +12,7 @@
  */
 export const FEED_PRIORITY_DIRECTIONS = [
   'backend', 'frontend', 'fullstack', 'devops', 'ml', 'ai', 'qa', 'mobile', 'gamedev',
-  'sysadmin', 'security', '1c', 'analyst-data', 'analyst-system', 'data', 'parsing',
+  'sysadmin', 'security', '1c', 'analyst-data', 'analyst-system', 'data',
   'design', 'marketing', 'content', 'video', 'seo', 'smm', 'product', 'project', 'engineering',
 ] as const;
 
