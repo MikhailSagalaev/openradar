@@ -28,3 +28,24 @@ export function feedPriorityRank(direction: string | undefined): number {
  */
 export const FEED_PRIORITY_SQL =
   `CASE WHEN direction IN (${FEED_PRIORITY_DIRECTIONS.map((d) => `'${d}'`).join(', ')}) THEN 0 ELSE 1 END`;
+
+/**
+ * How many points a vacancy gives up against a freelance order when both sit in the same
+ * direction.
+ *
+ * A vacancy carries more of the signals the score rewards — a company, a city, a stated salary —
+ * so on the hub vacancies average 67.3 and orders 61.5. With direction priority alone the front
+ * page filled with 50 vacancies out of 45 000 live orders: the site promises orders and a
+ * freelancer looking for work saw none. A 12-point handicap (twice the average gap) balances the
+ * first screen at 26 orders and 24 vacancies; measured on the live base, a 20-point handicap
+ * pushed every vacancy out, which is the other extreme.
+ */
+export const JOB_SCORE_PENALTY = 12;
+
+/** The score a lead is ranked by: the stored score, with the vacancy handicap applied. */
+export function feedRankScore(lead: { type?: string; score: number }): number {
+  return lead.score - (lead.type === 'job' ? JOB_SCORE_PENALTY : 0);
+}
+
+/** The same handicap as SQL, for the ORDER BY that matches the feed index. */
+export const FEED_RANK_SCORE_SQL = `(score - CASE WHEN type = 'job' THEN ${JOB_SCORE_PENALTY} ELSE 0 END)`;

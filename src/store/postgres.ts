@@ -55,7 +55,7 @@ import type { PageFacts } from '../research/facts.ts';
 import { COMPACT_DROP_METADATA_KEYS, lastDays, RESEARCH_TEXT_HEAD, SCORE_DECAY_PER_HOUR } from '../core/store.ts';
 import { ARCHIVE_PAGE_SIZE, archiveFileOf, archivedMonthWrittenAt, EXPORT_CLOCK_SLACK_MS, LIFECYCLE_BATCH_SIZE, utcMonthBounds, utcMonthEndsBy, utcMonthOf, writeJsonlGzAtomic } from './archive-file.ts';
 import { BROKEN_AFTER, countFailedInRow } from '../core/source-health.ts';
-import { FEED_PRIORITY_SQL } from '../core/feed-priority.ts';
+import { FEED_PRIORITY_SQL, FEED_RANK_SCORE_SQL } from '../core/feed-priority.ts';
 import type { SourceFlowStats } from '../core/source-health.ts';
 import type { SubscriptionRecord } from '../core/subscriptions.ts';
 import type { VisaSponsorNote } from '../research/visa-sponsors.ts';
@@ -1411,10 +1411,11 @@ export class PostgresStore implements Store {
       feedOnly && options.after
         ? 'created_at ASC, id ASC'
         : options.sort === 'score'
-          // IT, digital and creative work first, then the hot rank. The two expressions together
-          // are exactly idx_leads_feed_priority_rank (migration 053); changing either without the
-          // index drops the feed from a 0.76 ms index scan to a 677 ms sort of 300 000 rows.
-          ? `(${FEED_PRIORITY_SQL}), (score::double precision + EXTRACT(EPOCH FROM (created_at AT TIME ZONE 'UTC')) / ${3600 / SCORE_DECAY_PER_HOUR === 21600 ? '21600.0' : 3600 / SCORE_DECAY_PER_HOUR}) DESC, created_at DESC, id DESC`
+          // IT, digital and creative work first, then the hot rank with the vacancy handicap.
+          // The three expressions together are exactly idx_leads_feed_type_balance_rank
+          // (migration 054); changing any of them without the index drops the feed from a
+          // sub-millisecond index scan to a 677 ms sort of 300 000 rows.
+          ? `(${FEED_PRIORITY_SQL}), (${FEED_RANK_SCORE_SQL}::double precision + EXTRACT(EPOCH FROM (created_at AT TIME ZONE 'UTC')) / ${3600 / SCORE_DECAY_PER_HOUR === 21600 ? '21600.0' : 3600 / SCORE_DECAY_PER_HOUR}) DESC, created_at DESC, id DESC`
           : options.sort === 'budget'
             ? 'COALESCE(normalized_usd_max, normalized_usd_min) DESC NULLS LAST, created_at DESC, id DESC'
               : options.sort === 'relevance' && queryTsIdx !== undefined

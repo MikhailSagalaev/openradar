@@ -47,4 +47,24 @@ describe('the default feed puts the work the site is about first', () => {
     expect(feedPriorityRank(undefined)).toBe(1);
     expect(FEED_PRIORITY_DIRECTIONS).toContain('ml');
   });
+
+  it('keeps orders on the first screen next to slightly better-scored vacancies', async () => {
+    // Vacancies average 67.3 against 61.5 for orders: on the hub, direction priority alone filled
+    // the first 50 rows with vacancies while 45 000 orders were live.
+    const store = await storeWith([
+      { id: 'job', title: 'Backend-разработчик', direction: 'backend', type: 'job', score: 78 },
+      { id: 'gig', title: 'Нужен backend на Python', direction: 'backend', type: 'gig', score: 70 },
+    ]);
+    const feed = await store.getLeadsForFeed({ sort: 'score', limit: 10 });
+    expect(feed.map((l) => l.id)).toEqual(['gig', 'job']);
+  });
+
+  it('still lets a clearly better vacancy win', async () => {
+    const store = await storeWith([
+      { id: 'job', title: 'Senior backend', direction: 'backend', type: 'job', score: 95 },
+      { id: 'gig', title: 'Нужен backend', direction: 'backend', type: 'gig', score: 60 },
+    ]);
+    const feed = await store.getLeadsForFeed({ sort: 'score', limit: 10 });
+    expect(feed.map((l) => l.id)).toEqual(['job', 'gig']);
+  });
 });
