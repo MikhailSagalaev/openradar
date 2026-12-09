@@ -149,7 +149,7 @@ export const ROLES: RoleDef[] = [
   { slug: 'design', label: 'Дизайнер', plural: 'дизайнеры', types: ['job', 'gig'],
     pattern: rx(`дизайн|designer|${W}ui${E}|${W}ux${E}|figma|фигм|логотип|баннер|иллюстрац`) },
   { slug: 'gamedev', label: 'Разработчик игр', plural: 'разработчики игр', types: ['job', 'gig'],
-    pattern: rx(`${W}unity${E}|${W}unreal${E}|gamedev|геймдев|game developer|game designer|игров\\p{L}*`) },
+    pattern: rx(`${W}unity${E}|${W}unreal${E}|gamedev|геймдев|game developer|game designer|${W}игров\\p{L}*\\s+(?:разработ|движк|проект|студ|индустри|дизайн)|(?:разработ|создан)\\p{L}*\\s+игр\\p{L}*`) },
   { slug: 'mobile', label: 'Мобильный разработчик', plural: 'мобильные разработчики', types: ['job', 'gig'],
     pattern: rx(`${W}ios${E}|android|flutter|react native|мобильн\\p{L}*\\s+(?:разработ\\p{L}*|приложен\\p{L}*|игр\\p{L}*|платформ\\p{L}*)|разработ\\p{L}*\\s+мобильн\\p{L}*|swift|kotlin multiplatform`) },
   { slug: 'fullstack', label: 'Fullstack-разработчик', plural: 'fullstack-разработчики', types: ['job'],
