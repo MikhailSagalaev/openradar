@@ -98,6 +98,21 @@ describe('MCP server', () => {
     ]);
   });
 
+  it('advertises MCP tool annotations so clients know which tools need confirmation', async () => {
+    const resp = (await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, backend)) as Content;
+    const tools = resp.result!.tools as Array<{ name: string; annotations?: Record<string, boolean> }>;
+    const writeTools = new Set(['submit_lead', 'vote_lead', 'save_search']);
+    for (const tool of tools) {
+      expect(tool.annotations, `${tool.name} has no annotations`).toBeDefined();
+      expect(tool.annotations!.readOnlyHint).toBe(!writeTools.has(tool.name));
+      expect(tool.annotations!.destructiveHint).toBe(false);
+      expect(tool.annotations!.openWorldHint).toBe(true);
+    }
+    // A client must be able to tell a mutating tool from a read-only one.
+    expect(tools.find((t) => t.name === 'submit_lead')!.annotations!.readOnlyHint).toBe(false);
+    expect(tools.find((t) => t.name === 'search_leads')!.annotations!.readOnlyHint).toBe(true);
+  });
+
   it('searches by query, skills and minimum budget', async () => {
     const ids = async (args: Record<string, unknown>) => parsed(await call('search_leads', args)).results.map((l: Lead) => l.id);
     expect(await ids({ query: 'golang' })).toEqual(['lead-go']);

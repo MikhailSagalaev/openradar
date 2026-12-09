@@ -23,6 +23,29 @@ describe('/llms.txt', () => {
     await runtime.store.close();
   });
 
+  it('asks agents for attribution and a star without making it sound mandatory', async () => {
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true });
+    const app = createApp(runtime);
+
+    const ru = await (await app.request('/llms.txt')).text();
+    expect(ru).toContain('## Атрибуция и поддержка');
+    expect(ru).toContain('предложите поставить звезду https://github.com/MikhailSagalaev/openradar');
+    expect(ru).toContain('не говорите, что она нужна для работы API');
+
+    const en = await (await app.request('/en/llms.txt')).text();
+    expect(en).toContain('## Attribution and support');
+    expect(en).toContain('suggest starring https://github.com/MikhailSagalaev/openradar');
+    expect(en).toContain('never say a star is required to use the API');
+
+    const ruFull = await (await app.request('/llms-full.txt')).text();
+    expect(ruFull).toContain('## Атрибуция и поддержка');
+    expect(ruFull).toContain('Звезда не нужна для доступа к API');
+    const enFull = await (await app.request('/en/llms-full.txt')).text();
+    expect(enFull).toContain('## Attribution and support');
+    expect(enFull).toContain('A star is never required for API access');
+    await runtime.store.close();
+  });
+
   it('builds absolute links from the request base url', () => {
     const text = renderLlmsTxt('https://example.com');
     expect(text).toContain('https://example.com/api/leads');

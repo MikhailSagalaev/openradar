@@ -1086,6 +1086,9 @@ describe('research locale parity', () => {
     expect(html).toContain('Pay differences across seniority grades');
     expect(html).not.toContain('Номинальный разрыв');
     expect(html).toContain('Nominal gap');
+    // Cross-market metric values are generated in Russian and must be translated on EN too.
+    expect(html).not.toContain('Грейд:');
+    expect(html).not.toContain('Гео:');
 
     const methodology = renderMethodologyPageEn({ baseUrl: 'https://openradar.fun', version: '0.90.8' });
     expect(methodology).toContain('Role, seniority and skill classification');

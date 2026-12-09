@@ -16,6 +16,10 @@ describe('salary & currency normalization', () => {
     expect(detectPaymentPeriod('Оклад 250 000 в месяц')).toBe('monthly');
     expect(detectPaymentPeriod('Разработка сайта', 'gig')).toBe('fixed');
     expect(detectPaymentPeriod('Senior Java Developer', 'job')).toBe('monthly');
+    // A monthly period beats ambiguous "fixed" boilerplate in a vacancy.
+    expect(detectPaymentPeriod('Оплата 2 раза в месяц, фикс+KPI', 'job')).toBe('monthly');
+    expect(detectPaymentPeriod('месячного дохода: от 70 000 ₽, работа под ключ', 'job')).toBe('monthly');
+    expect(detectPaymentPeriod('Фиксированная оплата за проект 100 000 руб', 'gig')).toBe('fixed');
   });
 
   it('detects currencies accurately', () => {

@@ -1760,7 +1760,7 @@ export function renderCrossMarketSection(
             return `<tr>
               <td><b>${escapeHtml(tr?.label ?? m.label)}</b></td>
               <td><b>${escapeHtml(en ? englishMetricText(m.ruValue) : m.ruValue)}</b></td>
-              <td><b>${escapeHtml(m.intlValue)}</b></td>
+              <td><b>${escapeHtml(en ? englishMetricText(m.intlValue) : m.intlValue)}</b></td>
               <td class="small muted">${escapeHtml(en ? (tr?.interpretation ?? englishMetricText(m.interpretation)) : m.interpretation)}</td>
             </tr>`;
           })
