@@ -123,6 +123,12 @@
 | Abbott — Вакансии (Workday) | sitemap | public | да | `https://abbott.wd5.myworkdayjobs.com/abbottcareers/siteMap.xml` | разрешено (проверено 2026-11-13: `Allow: /abbottcareers/`, sitemap объявлен в robots) |
 | Elevance Health — Вакансии (Workday) | sitemap | public | да | `https://elevancehealth.wd1.myworkdayjobs.com/ANT/siteMap.xml` | разрешено (проверено 2026-11-13: `Allow: /ANT/`, sitemap объявлен в robots) |
 | ATS — SmartRecruiters API (существующие 9 компаний) | ats | official | да | `https://api.smartrecruiters.com/v1/companies/{slug}/postings` | **запрещено для RadarBot** (проверено 2026-11-13: `User-agent: LinkedInBot / Allow: /v1/companies/`, `User-agent: * / Disallow: /`) |
+| AI Dev Jobs — AI/ML вакансии | rss | official | да | `https://aidevboard.com/feed.xml` | разрешено (проверено 2026-12-09: `User-agent: * / Allow: /`) |
+| No Fluff Jobs — IT-вакансии ЕС с вилками | rss | official | да | `https://nofluffjobs.com/rss` | разрешено (проверено 2026-12-09: `Allow: /`, запрещены `/api/`, `/posting/`, `/pdf/` — `/rss` не покрыт) |
+| 4 Day Week — Вакансии с 4-дневной неделей | rss | official | да | `https://4dayweek.io/feed` | разрешено (проверено 2026-12-09: `Allow: /`, `/api/` закрыт, `/feed` не покрыт) |
+| Remote Game Jobs — Удалённый геймдев | rss | official | да | `https://remotegamejobs.com/feed.rss` | разрешено (проверено 2026-12-09: запрещён только `/goto/`) |
+| TypeScript Jobs — Вакансии TypeScript | rss | official | да | `https://typescriptjobs.net/feed.xml` | разрешено (проверено 2026-12-09: запрещён только `/api`) |
+| Authentic Jobs — Дизайн и разработка | rss | official | да | `https://authenticjobs.com/job-feed.xml` | разрешено (проверено 2026-12-09: `Allow: /`, запрещены только `/admin/` и `/post/edit/`) |
 
 ## Решения
 
