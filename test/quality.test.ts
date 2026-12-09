@@ -145,12 +145,12 @@ describe('quality stage', () => {
     expect(hashtags.flags).toContain('digest');
     expect(hashtags.penalty).toBe(45);
   });
-  it('rejects editorial and course posts in hasWorkOfferSignals even when title names a role, and clears single grade on digests', async () => {
+  it('rejects editorial posts and roundups in hasWorkOfferSignals and quality gates', async () => {
     expect(hasWorkOfferSignals({ title: 'Как Системному аналитику вырасти до Senior?', text: 'Разбираем кейсы на вебинаре' })).toBe(false);
     expect(hasWorkOfferSignals({ title: 'Системный аналитик в финтех', text: 'Оклад от 250 000 руб, удаленно' })).toBe(true);
     expect(isRejectedQuality(['channel_ad'])).toBe(true);
     expect(isRejectedQuality(['mlm'])).toBe(true);
-    expect(isRejectedQuality(['digest'])).toBe(false);
+    expect(isRejectedQuality(['digest'])).toBe(true);
 
     const runtime = makeTestRuntime();
     const source = await runtime.store.createSource({ kind: 'telegram', title: 'Jobs', config: { channel: 'devjobs' } });
@@ -175,10 +175,24 @@ describe('quality stage', () => {
       source,
       deps,
     );
-    expect(digestOut.lead?.grade).toBeUndefined();
-    expect(digestOut.lead!.score).toBeLessThanOrEqual(singleOut.lead!.score - 45);
-    const ranked = await runtime.store.listLeads({ sort: 'score' });
-    expect(ranked.map((l) => l.id)).toEqual([singleOut.lead!.id, digestOut.lead!.id]);
+    expect(digestOut.status).toBe('rejected');
+    expect(digestOut.reasons).toContain('quality:digest');
+    const storedDigest = (await runtime.store.getLead(digestOut.lead!.id))!;
+    expect(storedDigest.status).toBe('rejected');
+    expect(storedDigest.grade).toBeUndefined();
+    expect(storedDigest.score).toBeLessThanOrEqual(singleOut.lead!.score - 45);
+    const ranked = await runtime.store.getLeadsForFeed({ sort: 'score' });
+    expect(ranked.map((l) => l.id)).toEqual([singleOut.lead!.id]);
+
+    // Old cards stored before this rule must be rejected by requality too.
+    await runtime.store.updateLeadQuality!(storedDigest.id, 'gig', []);
+    await runtime.store.updateLeadScore!(storedDigest.id, 80);
+    await rescoreLeads(runtime.store, { days: 3650, now: TEST_NOW });
+    const requalified = (await runtime.store.getLead(storedDigest.id))!;
+    expect(qualityFlagsOf(requalified)).toEqual(['digest']);
+    expect(requalified.status).toBe('rejected');
+    expect(requalified.reasons).toContain('quality:digest');
+    expect((await runtime.store.getLeadsForFeed({ sort: 'score' })).map((l) => l.id)).toEqual([singleOut.lead!.id]);
     await runtime.store.close();
   });
 });

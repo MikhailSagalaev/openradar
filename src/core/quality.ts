@@ -250,7 +250,9 @@ export function offersNoPay(flags: QualityFlag[]): boolean {
 
 /** Flags meaning the post is not a real work offer at all and must be rejected from the public feed. */
 export function isRejectedQuality(flags: QualityFlag[]): boolean {
-  return flags.includes('channel_ad') || flags.includes('mlm') || flags.includes('mystery_shopper');
+  // A roundup has no single offer: its pay, skills and grade belong to different vacancies,
+  // so it would contaminate the feed, subscription digests and the LLM pay queue.
+  return flags.includes('channel_ad') || flags.includes('digest') || flags.includes('mlm') || flags.includes('mystery_shopper');
 }
 
 /** Flags stored on a lead (in its metadata), or none. */
