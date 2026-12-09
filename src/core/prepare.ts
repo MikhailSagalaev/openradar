@@ -121,6 +121,19 @@ export function prepareRawLead(
   if (salaryInfo.currency) {
     currency = salaryInfo.currency;
   }
+  // extractBudgetAndCurrency and normalizeSalary can read different amounts from the same
+  // post (e.g. «Бюджет до 10 000 ₽» and a separate «170000–230000 ₽ на руки»). The card
+  // publishes the salary range, so the numeric budget must describe that same range rather
+  // than a smaller figure from elsewhere in the text. Only reconcile plain generated ranges:
+  // source strings such as «£80k–£100k» have their own scaling and are left alone.
+  const salaryBounds = /^(\d+)[–-](\d+)\s+([A-Z]{3})$/.exec(salaryInfo.rawSalary ?? '');
+  if (salaryBounds) {
+    const low = Number(salaryBounds[1]);
+    const high = Number(salaryBounds[2]);
+    // A budget equal to either end of the range describes the same pay (Freelancer tiers
+    // keep the upper bound). A figure outside both ends comes from another offer in the text.
+    if (budget !== low && budget !== high) budget = low;
+  }
   const implausible = salaryInfo.implausible === true || payNotOffered({ url, title }, salaryInfo.normalizedUsdMax ?? salaryInfo.normalizedUsdMin);
   if (implausible) budget = undefined;
 

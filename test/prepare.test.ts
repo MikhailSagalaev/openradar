@@ -71,4 +71,18 @@ describe('prepareRawLead', () => {
     expect(groqJob.normalizedUsdMin).toBe(21608);
     expect(groqJob.normalizedUsdMax).toBe(29233);
   });
+
+  it('keeps the numeric budget in sync with the salary range it publishes', () => {
+    const prepared = prepareRawLead(
+      {
+        sourceId: source.id,
+        title: 'Монтажёр',
+        text: 'Смонтировать ролик. Бюджет до 10 000 ₽. В подборке также: контент-маркетолог, 170000–230000 ₽ на руки.',
+      },
+      source,
+      TEST_NOW,
+    );
+    expect(prepared.rawSalary).toBe('170000–230000 RUB');
+    expect(prepared.budget).toBe(170000);
+  });
 });

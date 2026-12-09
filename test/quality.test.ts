@@ -136,6 +136,14 @@ describe('quality stage', () => {
       'job',
     );
     expect(weekend.flags).toContain('digest');
+    // A Telegram roundup whose entries are numbered role hashtags, not grades: #AI_креаторы, #Монтажер…
+    const hashtags = assess(
+      'Вторничные зарисовки',
+      'Вторничные зарисовки:\n1. #AI_креаторы для видео с аватарами\n2. #Монтажер для регулярной работы\n3. #Контент_маркетолог в агентство, полная занятость, 170000–230000₽ на руки',
+      'gig',
+    );
+    expect(hashtags.flags).toContain('digest');
+    expect(hashtags.penalty).toBe(45);
   });
   it('rejects editorial and course posts in hasWorkOfferSignals even when title names a role, and clears single grade on digests', async () => {
     expect(hasWorkOfferSignals({ title: 'Как Системному аналитику вырасти до Senior?', text: 'Разбираем кейсы на вебинаре' })).toBe(false);

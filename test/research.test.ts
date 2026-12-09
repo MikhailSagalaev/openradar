@@ -107,6 +107,10 @@ describe('role, grade, language and employer', () => {
     expect(classifyRole('gig', 'Доработать телеграм бота')).toBe('bots');
     expect(classifyRole('gig', 'Сайт для продажи таунхаусов', 'Нужен дизайн и вёрстка')).toBe('web');
     expect(classifyRole('gig', 'Нужна помощь', 'Спарсить каталог в Excel')).toBe('parsing');
+    // «Игровые сцены» in a video brief is animation work, not game development.
+    expect(classifyRole('gig', 'Вторничные зарисовки', '3D-анимация, мультяшные персонажи или игровые сцены. Нужно смонтировать ролик.')).toBe('video');
+    expect(classifyRole('gig', 'Разработать игру на Unity')).toBe('gamedev');
+    expect(classifyRole('job', 'Разработчик игр', 'Unity, C#')).toBe('gamedev');
   });
 
   it('takes the highest grade named and Хабр tags', () => {

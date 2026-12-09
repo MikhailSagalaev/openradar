@@ -149,7 +149,11 @@ function listedOffers(text: string): number {
   // A roundup without links: a line per position, each opening with its grade or a bulleted «- Role в Company».
   const grades = text.match(/(?:^|\n)[ \t]*(?:[-•–—]|\d+[.)])?[ \t]*(?:(?:junior|middle\+?|senior|стаж[её]р|c-level|(?:team|tech|qa|dev|design|product)[ \t]+lead)[ \t]+[\p{L}]|lead[ \t]+(?:разработчик|программист|инженер|дизайнер|аналитик|тестировщик|менеджер|маркетолог|developer|engineer|designer|analyst|architect))[^\n]{0,80}(?=\n|$)/giu)?.length ?? 0;
   const bullets = text.match(/(?:^|\n)[ \t]*[-•–—][ \t]*[\p{L}][^\n]{3,60}?[ \t]+в[ \t]+[A-ZА-ЯЁ«"]/gu)?.length ?? 0;
-  return Math.max(links, grades, bullets);
+  // Telegram job channels number each offer and lead it with a role hashtag: «1. #AI_креаторы»,
+  // «2. #Монтажер». The hashtag carries no grade, so the two patterns above miss the whole
+  // roundup — its salary then gets read as the pay of one imaginary vacancy.
+  const hashtags = text.match(/(?:^|\n)[ \t]*\d{1,2}[.)][ \t]*#[\p{L}_][^\n]{0,60}/giu)?.length ?? 0;
+  return Math.max(links, grades, bullets, hashtags);
 }
 
 export interface QualityInput {
