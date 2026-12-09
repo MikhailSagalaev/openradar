@@ -615,6 +615,11 @@ export const ATS_COMPANIES: Partial<Record<AtsProvider, string[]>> = {
     'ziina=Ziina',
     'zip=Zip',
     'zuru=ZURU',
+    'aurorasolar=Aurora Solar',
+    'binti=Binti',
+    'helpscout=Help Scout',
+    'svix=Svix',
+    'wheel=Wheel',
   ],
   greenhouse: [
     '31stunion=31st Union',
@@ -1030,6 +1035,15 @@ export const ATS_COMPANIES: Partial<Record<AtsProvider, string[]>> = {
     'ziprecruiter=ZipRecruiter',
     'zscaler=Zscaler',
     'zupinnovation=Zup Innovation',
+    'array=Array.com',
+    'calm=Calm',
+    'ergeon=Ergeon',
+    'goguardian=GoGuardian',
+    'gradle=Gradle',
+    'knack=Knack',
+    'launchpotato=LaunchPotato',
+    'sourcegraph91=Sourcegraph',
+    'togetherwork=Jackson River',
   ],
   lever: [
     '1inch=1inch',
@@ -1183,6 +1197,9 @@ export const ATS_COMPANIES: Partial<Record<AtsProvider, string[]>> = {
     'yuno=Yuno',
     'zencore=Zencore',
     'zopa=Zopa',
+    'collabora=Collabora',
+    'envato-2=Envato',
+    'shakacode=ShakaCode',
   ],
   recruitee: [
     '11bitstudios=11 bit studios',
@@ -1399,6 +1416,9 @@ export const ATS_COMPANIES: Partial<Record<AtsProvider, string[]>> = {
     'skroutz=Skroutz',
     'sperasoft=Sperasoft',
     'zyte=Zyte',
+    'imachines=Intuition Machines',
+    'keepsafe=Keepsafe',
+    'recurly=Recurly',
   ],
   smartrecruiters: [
     'Wise=Wise',
@@ -1414,6 +1434,10 @@ export const ATS_COMPANIES: Partial<Record<AtsProvider, string[]>> = {
   bamboohr: [
     'posthog=PostHog',
     'reddwarf=Red Dwarf',
+    'isostech=Isos Technology',
+  ],
+  pinpoint: [
+    'ynab=You Need a Budget',
   ],
   personio: [
     'tado=tado',

@@ -309,6 +309,60 @@ const BASE_PRESETS: SourcePreset[] = [
     },
   },
   {
+    id: 'aidevboard',
+    kind: 'rss',
+    title: 'AI Dev Jobs — AI/ML вакансии',
+    description: 'RSS-фид AI Dev Jobs: вакансии для AI/ML/LLM-разработчиков и исследователей',
+    config: {
+      url: 'https://aidevboard.com/feed.xml',
+    },
+  },
+  {
+    id: 'nofluffjobs',
+    kind: 'rss',
+    title: 'No Fluff Jobs — IT-вакансии ЕС с вилками',
+    description: 'Официальный RSS No Fluff Jobs: IT-вакансии Польши и Европы с обязательными зарплатными вилками',
+    config: {
+      url: 'https://nofluffjobs.com/rss',
+    },
+  },
+  {
+    id: '4dayweek',
+    kind: 'rss',
+    title: '4 Day Week — Вакансии с 4-дневной неделей',
+    description: 'RSS-фид 4dayweek.io: удалённые и гибкие вакансии с 4-дневной рабочей неделей',
+    config: {
+      url: 'https://4dayweek.io/feed',
+    },
+  },
+  {
+    id: 'remotegamejobs',
+    kind: 'rss',
+    title: 'Remote Game Jobs — Удалённый геймдев',
+    description: 'RSS-фид Remote Game Jobs: удалённые вакансии в игровой индустрии',
+    config: {
+      url: 'https://remotegamejobs.com/feed.rss',
+    },
+  },
+  {
+    id: 'typescriptjobs',
+    kind: 'rss',
+    title: 'TypeScript Jobs — Вакансии TypeScript',
+    description: 'RSS-фид TypeScriptJobs: вакансии для TypeScript-разработчиков',
+    config: {
+      url: 'https://typescriptjobs.net/feed.xml',
+    },
+  },
+  {
+    id: 'authenticjobs',
+    kind: 'rss',
+    title: 'Authentic Jobs — Дизайн и разработка',
+    description: 'RSS-фид Authentic Jobs: модерируемые вакансии в дизайне, разработке и продукте',
+    config: {
+      url: 'https://authenticjobs.com/job-feed.xml',
+    },
+  },
+  {
     id: 'workingnomads',
     kind: 'workingnomads',
     title: 'Working Nomads — Удалённые вакансии',
