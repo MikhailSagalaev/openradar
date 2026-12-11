@@ -91,7 +91,7 @@ describe('explainable scoring (plan 021A)', () => {
 
 describe('explainability in the public projection and UI', () => {
   it('the API carries checks, gates and verdict additively, score intact', async () => {
-    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true });
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_JOB_TTL_DAYS: 0, RADAR_GIG_TTL_DAYS: 0 });
     const app = createApp(runtime);
     const source = await runtime.store.createSource({ kind: 'ats', title: 'Acme', config: {} });
     await runtime.store.insertLead(lead({ id: 'strong', sourceId: source.id }));
@@ -110,7 +110,7 @@ describe('explainability in the public projection and UI', () => {
   });
 
   it('the lead page renders the verdict and named checks', async () => {
-    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true });
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_JOB_TTL_DAYS: 0, RADAR_GIG_TTL_DAYS: 0 });
     const app = createApp(runtime);
     const source = await runtime.store.createSource({ kind: 'ats', title: 'Acme', config: {} });
     await runtime.store.insertLead(lead({ id: 'page', sourceId: source.id }));
@@ -137,7 +137,7 @@ describe('explainability in the public projection and UI', () => {
   });
 
   it('a rejected lead shows the skip verdict to the admin who can see it', async () => {
-    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_ADMIN_TOKEN: 'test-admin-token' });
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_ADMIN_TOKEN: 'test-admin-token', RADAR_JOB_TTL_DAYS: 0, RADAR_GIG_TTL_DAYS: 0 });
     const app = createApp(runtime);
     const source = await runtime.store.createSource({ kind: 'ats', title: 'Acme', config: {} });
     await runtime.store.insertLead(lead({ id: 'rejected-page', sourceId: source.id, score: 95, status: 'rejected', state: 'active', fingerprint: 'fp-rp', titleKey: 'tk-rp', url: 'https://jobs.ashbyhq.com/acme/10' }));
@@ -155,7 +155,7 @@ describe('explainability in the public projection and UI', () => {
   });
 
   it('a gated lead renders the skip verdict card with a failed gate', async () => {
-    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true });
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_JOB_TTL_DAYS: 0, RADAR_GIG_TTL_DAYS: 0 });
     const app = createApp(runtime);
     const source = await runtime.store.createSource({ kind: 'ats', title: 'Acme', config: {} });
     await runtime.store.insertLead(lead({ id: 'gated-page', sourceId: source.id, score: 95, fingerprint: 'fp-gp', titleKey: 'tk-gp', url: 'https://jobs.ashbyhq.com/acme/9', metadata: { qualityFlags: ['mlm'] } }));

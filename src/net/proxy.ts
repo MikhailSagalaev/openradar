@@ -44,6 +44,13 @@ export function resolveProxyUrl(config?: Record<string, unknown>): string | unde
   return selectProxyUrl(raw);
 }
 
+/** A fetch that sends every request through one of the configured proxies. */
+export function proxiedFetch(proxyUrl: string): typeof fetch {
+  const agent = getProxyAgent(selectProxyUrl(proxyUrl));
+  return ((input: Parameters<typeof undiciFetch>[0], init?: Parameters<typeof undiciFetch>[1]) =>
+    undiciFetch(input, { ...init, dispatcher: agent })) as unknown as typeof fetch;
+}
+
 export function getProxyAgent(proxyUrl: string): ProxyAgent {
   let agent = agentCache.get(proxyUrl);
   if (!agent) {

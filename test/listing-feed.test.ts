@@ -87,7 +87,7 @@ describe('listing feed builder (plan 021F)', () => {
 
 describe('listing feed from the live guest projection', () => {
   it('publishes only what a guest may see: no contacts, original links', async () => {
-    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true });
+    const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_JOB_TTL_DAYS: 0, RADAR_GIG_TTL_DAYS: 0 });
     const app = createApp(runtime);
     const source = await runtime.store.createSource({ kind: 'ats', title: 'Acme', config: {} });
     const insert = (id: string, over: Partial<Lead>) => runtime.store.insertLead({

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.92.54
+
+- **SubQ through the outbound proxy**: the decision worker sends its model calls through `RADAR_PROXY_URL` when it is set, because `api.subq.ai` answers `403` to the production server's direct IP. The key pool and rotation are unchanged.
+- **Time-independent feed tests**: the `explain` and `listing-feed` API tests pin `RADAR_JOB_TTL_DAYS`/`RADAR_GIG_TTL_DAYS` to `0`, so fixtures dated relative to a fixed `NOW` no longer fall out of the feed as wall-clock time passes.
+
 ## 0.90.2
 
 - **Postgres & ParadeDB query optimization (`migrations/052_performance_indexes.sql`)**: enabled ParadeDB `TopKScanExecState` for BM25 `sort=new` queries (`(id::pdb.literal)` + `id COLLATE "C" DESC`), added `(direction::pdb.literal)`, `(grade::pdb.literal)` and numeric fields to `idx_leads_paradedb`; added `idx_leads_model_queue`, `idx_leads_liveness_host`, `idx_leads_skills_lower_gin`, `idx_leads_need_direction`, `idx_leads_need_grade`, and `idx_model_decisions_unapplied`; dropped dead `idx_leads_community_score` and `idx_leads_title_trgm`; disabled unused `search_vector` trigger work on `pg_search` nodes.
