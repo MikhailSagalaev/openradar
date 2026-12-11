@@ -13,6 +13,7 @@ import { reportSilentDrops, runSourceHygiene } from '../core/source-health.ts';
 import { checkLeadsLiveness } from './liveness.ts';
 import { recomputeRatings } from '../hub/rating.ts';
 import { parseModerators } from '../hub/service.ts';
+import { proxiedFetch } from '../net/proxy.ts';
 import { ensureMonthlySnapshot, liveReport } from '../research/service.ts';
 import { ensureDailyCounts, openradarIndex } from '../research/index.ts';
 import { ensureFxRates } from '../research/fx.ts';
@@ -278,7 +279,7 @@ export class PollRunner {
     this.nextDecisionsAt = Date.now() + EXTRACTION_INTERVAL_MS;
     this.decisionsRunning = true;
     this.decisionKeys ??= newDecisionKeys(env);
-    void runDecisions({ store: this.deps.store, env, logger: this.deps.logger.child('decide'), fetchImpl: this.deps.fetchImpl ?? fetch, replay: this.decisionReplay, keys: this.decisionKeys }, Math.max(1, Math.round(perHour / BATCHES_PER_HOUR)))
+    void runDecisions({ store: this.deps.store, env, logger: this.deps.logger.child('decide'), fetchImpl: env.RADAR_PROXY_URL?.trim() ? proxiedFetch(env.RADAR_PROXY_URL) : (this.deps.fetchImpl ?? fetch), replay: this.decisionReplay, keys: this.decisionKeys }, Math.max(1, Math.round(perHour / BATCHES_PER_HOUR)))
       .then((summary) => {
         if (summary.asked) this.logger.info('decisions finished', { ...summary });
         if (this.deps.services) {
