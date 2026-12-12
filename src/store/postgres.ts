@@ -423,7 +423,13 @@ export class PostgresStore implements Store {
 
       const title = patch.title ?? current.title;
       const enabled = patch.enabled ?? current.enabled;
-      const newConfig = patch.config ? { ...parsedConfig, ...patch.config } : parsedConfig;
+      // A key the patch names with undefined is removed: a merge of two objects cannot say it
+      // otherwise, and the reason a source was switched off has to go when it comes back.
+      const newConfig: Record<string, unknown> = { ...parsedConfig };
+      for (const [key, value] of Object.entries(patch.config ?? {})) {
+        if (value === undefined) delete newConfig[key];
+        else newConfig[key] = value;
+      }
       const now = new Date().toISOString();
 
       const updateRes = await client.query<{

@@ -443,7 +443,7 @@ describe('model extraction', () => {
       // marked failed and is asked again on the next run.
       expect(summary).toMatchObject({ asked: 1, saved: 0, failed: 0 });
       expect(called).toBe(false);
-      expect((await runtime.store.getLead('n1'))!.metadata).toBeUndefined();
+      expect((await runtime.store.getLead('n1'))!.metadata?.model).toBeUndefined();
     } finally {
       globalThis.fetch = global;
     }

@@ -270,7 +270,6 @@ export const PROBATION_FIRST_MS = 60 * 60_000;
 export const PROBATION_MAX_MS = 24 * 60 * 60_000;
 /** Tried per tick, so an outage that switched off eighty sources does not wake them all at once. */
 export const PROBATIONS_PER_TICK = 4;
-const PROBATION_KEYS = ['autoDisableReason', 'autoDisabledAt', 'autoDisableCheckedAt', 'autoDisableChecks'] as const;
 
 /**
  * When a source switched off by the hygiene check is due for a trial poll, or undefined. Only
@@ -305,9 +304,10 @@ async function settleProbation(source: SourceRecord, result: PollSummary, deps: 
     }).catch(() => {});
     return;
   }
-  const config: Record<string, unknown> = { ...source.config };
-  for (const key of PROBATION_KEYS) delete config[key];
-  config.revivedAt = now;
-  await deps.store.updateSource(source.id, { enabled: true, config });
+  // Named with undefined, so both stores remove the keys: the reason to stay off is gone.
+  await deps.store.updateSource(source.id, {
+    enabled: true,
+    config: { ...source.config, autoDisableReason: undefined, autoDisabledAt: undefined, autoDisableCheckedAt: undefined, autoDisableChecks: undefined, revivedAt: now },
+  });
   deps.logger.info('source revived by a trial poll', { sourceId: source.id, title: source.title, wasOffSince: source.config.autoDisabledAt });
 }

@@ -2925,11 +2925,10 @@ ${jsonForScript({
     const source = await runtime.store.getSource(c.req.param('id'));
     if (!source) return c.html(renderNotFound(VERSION, resolveLang(c), await getAuthDisplay(c, runtime)), 404);
     const nextEnabled = !source.enabled;
-    const nextConfig = { ...source.config };
-    if (nextEnabled) {
-      delete nextConfig.autoDisabledAt;
-      delete nextConfig.autoDisableReason;
-    }
+    // A hand at the switch clears the marks of the hygiene check, so that a source switched off
+    // by hand is not switched back on by a trial poll. Named with undefined, both stores
+    // remove the keys; on Postgres a config without them used to merge the old ones back.
+    const nextConfig = { ...source.config, autoDisableReason: undefined, autoDisabledAt: undefined, autoDisableCheckedAt: undefined, autoDisableChecks: undefined };
     await runtime.store.updateSource(source.id, { enabled: nextEnabled, config: nextConfig });
     return c.redirect(`/sources/${source.id}`);
   });

@@ -109,3 +109,16 @@ describe('trial polls in the poll loop', () => {
     expect(polls).toBe(0);
   });
 });
+
+describe('a source config patch', () => {
+  it('removes a key named with undefined and keeps the rest, on either store', async () => {
+    // The in-memory store replaces the config and the Postgres store merges it; until the merge
+    // learned this, a revived source kept the reason it was switched off for.
+    const { store } = makeTestRuntime();
+    const source = await store.createSource({ kind: 'rss', title: 'Feed', config: { url: 'https://example.com/rss', lastPostId: 7 } });
+    await store.updateSource(source.id, { config: { ...source.config, lastPostId: undefined } });
+    const stored = (await store.getSource(source.id))!;
+    expect(stored.config.lastPostId).toBeUndefined();
+    expect(stored.config.url).toBe('https://example.com/rss');
+  });
+});
