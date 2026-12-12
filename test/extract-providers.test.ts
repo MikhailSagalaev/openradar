@@ -76,6 +76,17 @@ describe('the provider list', () => {
     expect(extractionEnabled(testEnv(envWith([live]) as never))).toBe(true);
     expect(extractionEnabled(testEnv({ RADAR_EXTRACT_ENABLED: true }))).toBe(false);
   });
+
+  // The paid plan lapsed on production and answered 403 for days while the one fallback left
+  // was a gone free model (404): nothing was extracted and every queued post was marked failed.
+  it('keeps GigaChat as the last resort when its key is set', () => {
+    const withKey = extractProviders(testEnv(envWith([dead, live], { GIGACHAT_AUTH_KEY: 'gk' }) as never));
+    expect(withKey.slice(0, 2)).toEqual([dead, live]);
+    expect(withKey[2]).toMatchObject({ apiKey: 'gk', model: 'GigaChat-2-Pro', gigachat: true });
+    expect(extractProviders(testEnv(envWith([dead, live]) as never))).toHaveLength(2);
+    expect(extractionEnabled(testEnv({ RADAR_EXTRACT_ENABLED: true, GIGACHAT_AUTH_KEY: 'gk' } as never))).toBe(true);
+    expect(extractionEnabled(testEnv({ RADAR_EXTRACT_ENABLED: false, GIGACHAT_AUTH_KEY: 'gk' } as never))).toBe(false);
+  });
 });
 
 describe('the provider pool', () => {
@@ -89,8 +100,10 @@ describe('the provider pool', () => {
     pool.park(live, 401);
     expect(pool.current()).toBeUndefined();
     expect(pool.parkedStatus()).toBe(401);
+    expect(pool.parkedCount()).toBe(2);
     at += 10 * 60_000;
     expect(pool.current()).toEqual(dead);
+    expect(pool.parkedCount()).toBe(0);
   });
 });
 
@@ -157,5 +170,61 @@ describe('rotating providers in a batch', () => {
     expect(calls).toEqual(['live-model', 'live-fallback']);
     const stored = (await runtime.store.getLead('m1'))!.metadata as { model?: { model?: string } };
     expect(stored.model?.model).toBe('live-fallback');
+  });
+
+  // On production the paid plan lapsed (403) and the only fallback was a gone free model (404):
+  // for days nothing was extracted, every queued post was marked failed, and /health stayed green.
+  it('a lapsed plan and a gone model hand the post to GigaChat, and the reasons are kept', async () => {
+    const runtime = await withLead(envWith([dead, live], { GIGACHAT_AUTH_KEY: 'gk' }));
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      calls.push(new URL(url).host);
+      if (url.startsWith('https://dead.test')) return new Response(JSON.stringify({ error: { message: 'Access to model denied.', code: 'AccessDenied.Unpurchased' } }), { status: 403 });
+      if (url.startsWith('https://live.test')) return new Response(JSON.stringify({ error: { message: "The free promotion for 'gpt' is not available. Add credits." } }), { status: 404 });
+      if (url.startsWith('https://ngw.devices.sberbank.ru')) return new Response(JSON.stringify({ access_token: 'tok', expires_at: Date.now() + 280_000 }), { status: 200 });
+      return new Response(okBody, { status: 200 });
+    }) as typeof fetch;
+    const providers = newExtractProviders(runtime.env);
+    const summary = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0, concurrency: 1 });
+    expect(summary).toMatchObject({ asked: 1, saved: 1, failed: 0 });
+    expect(summary.stopped).toBeUndefined();
+    expect(calls).toEqual(['dead.test', 'live.test', 'ngw.devices.sberbank.ru:9443', 'gigachat.devices.sberbank.ru']);
+    // The last park names what the endpoint said, not only the status.
+    expect(providers.lastPark()).toMatchObject({ status: 404, reason: "The free promotion for 'gpt' is not available. Add credits." });
+    expect(providers.parkedCount()).toBe(2);
+    const stored = (await runtime.store.getLead('m1'))!.metadata as { model?: { model?: string } };
+    expect(stored.model?.model).toBe('GigaChat-2-Pro');
+  });
+
+  it('an endpoint that does not answer marks no post failed', async () => {
+    const runtime = await withLead(envWith([live]), 'm1');
+    const source = (await runtime.store.listSources())[0]!;
+    await runtime.store.insertLead({
+      id: 'm2', sourceId: source.id, type: 'gig', title: 'Нужен сайт', text: 'Лендинг, бюджет 20 тысяч',
+      fingerprint: 'fm2', titleKey: 'km2', status: 'new', score: 50, reasons: [], skills: [], createdAt: new Date().toISOString(),
+    } as never);
+    const { fetchImpl } = fetchByHost(new Map([['https://live.test', 503]]));
+    const providers = newExtractProviders(runtime.env);
+    const summary = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0, concurrency: 1 });
+    // One miss moves on, the second in a row pauses the rest; neither is the post's fault.
+    expect(summary).toMatchObject({ asked: 2, saved: 0, failed: 0, pausedMs: 5 * 60_000 });
+    for (const id of ['m1', 'm2']) {
+      const metadata = (await runtime.store.getLead(id))!.metadata as { model?: unknown } | undefined;
+      expect(metadata?.model).toBeUndefined();
+    }
+  });
+
+  it('the stop says what the last endpoint said', async () => {
+    const runtime = await withLead(envWith([dead, live]));
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.startsWith('https://dead.test')) return new Response(JSON.stringify({ error: { code: 'AccessDenied.Unpurchased' } }), { status: 403 });
+      return new Response(JSON.stringify({ error: { message: 'Insufficient balance' } }), { status: 402 });
+    }) as typeof fetch;
+    const providers = newExtractProviders(runtime.env);
+    const summary = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
+    expect(summary.stopped).toBe(402);
+    expect(summary.stoppedReason).toBe('Insufficient balance');
   });
 });

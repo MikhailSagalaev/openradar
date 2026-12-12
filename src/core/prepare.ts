@@ -14,6 +14,8 @@ export interface PreparedLead extends Omit<RawLead, 'lang'> {
   /** Language of the post against the source market: a tag only, nothing filters on it yet (plan 022). */
   lang: PostLang;
   canonicalUrl?: string;
+  /** The same vacancy's address on a board the post points at, canonicalized for the lookup. */
+  relatedCanonicalUrl?: string;
   titleKey: string;
   fingerprint: string;
   publishedAtDate: Date;
@@ -146,7 +148,11 @@ export function prepareRawLead(
   const given = (raw.contacts ?? [])
     .map((c) => normalizeContact(c.type, c.value))
     .filter((c): c is Contact => c !== null);
-  const contacts = mergeContacts(given, extractContacts(`${raw.title ?? ''}\n${text}`));
+  const ownContacts = mergeContacts(given, extractContacts(`${raw.title ?? ''}\n${text}`));
+  // The links a post offers (its buttons, its preview) are contacts to show, never a reason to
+  // merge two posts: a recruiter's «apply» button sits under every vacancy they post.
+  const contacts = raw.links?.length ? mergeContacts(ownContacts, raw.links) : ownContacts;
+  const relatedCanonicalUrl = raw.relatedUrl && isHttpUrl(raw.relatedUrl) ? canonicalizeUrl(raw.relatedUrl) : undefined;
   const minhash = computeMinHashSketch(normalizeForMatch(`${title}\n${normalizedText}`));
   const lang = detectPostLang(title, normalizedText);
 
@@ -161,6 +167,7 @@ export function prepareRawLead(
     type,
     url: canonicalUrl ?? safeHttpUrl,
     canonicalUrl,
+    relatedCanonicalUrl,
     budget,
     currency: salaryInfo.currency,
     paymentPeriod: salaryInfo.paymentPeriod,

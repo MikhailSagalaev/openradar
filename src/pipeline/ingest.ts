@@ -123,6 +123,13 @@ export async function ingestRawLead(
     if (byUrl) return recordSighting({ status: 'duplicate', lead: byUrl, reasons: ['duplicate:url'] }, prepared.url, source, deps);
   }
 
+  // A Telegram post pointing at a vacancy on a job board is that vacancy, which the board's own
+  // feed delivers too: one lead, the post kept as one more place it was seen.
+  if (prepared.relatedCanonicalUrl) {
+    const byRelated = await deps.store.findLeadByCanonicalUrl(prepared.relatedCanonicalUrl);
+    if (byRelated) return recordSighting({ status: 'duplicate', lead: byRelated, reasons: ['duplicate:related_url'] }, prepared.url, source, deps);
+  }
+
   const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
   const byTitle = await deps.store.findRecentByTitleKey(prepared.titleKey, prepared.city, since);
   // «Программист 1С» is open at many companies on any day: a vacancy joins by title only at the

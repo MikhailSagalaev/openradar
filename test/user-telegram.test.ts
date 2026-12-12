@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptTelegramSession } from '../src/core/crypto-session.ts';
-import { pollUserTelegramSources, type UserTelegramClient, type UserTelegramMessage } from '../src/pipeline/user-telegram.ts';
+import { pollUserTelegramSources, resetUserTelegramState, type UserTelegramClient, type UserTelegramMessage } from '../src/pipeline/user-telegram.ts';
 import { makeTestRuntime } from './helpers.ts';
 
 const masterSecret = '0123456789abcdef0123456789abcdef';
 const NOW = new Date('2026-11-03T12:00:00Z');
+
+beforeEach(() => resetUserTelegramState());
 
 function message(id: number, chat: Partial<UserTelegramMessage['chat']>, text = 'Ищем Python-разработчика на проект парсинга маркетплейсов, бюджет 80 000 ₽'): UserTelegramMessage {
   return {
@@ -18,7 +20,7 @@ function message(id: number, chat: Partial<UserTelegramMessage['chat']>, text = 
   };
 }
 
-async function setup(chats: string[], history: Record<string, UserTelegramMessage[]>) {
+async function setup(chats: string[], history: Record<string, UserTelegramMessage[]>, options: { folder?: string; poolClients?: boolean; chatInfo?: UserTelegramClient['chatInfo'] } = {}) {
   const runtime = makeTestRuntime();
   const store = runtime.store;
   const user = await store.upsertGitHubUser!({ githubId: 777, handle: 'member' });
@@ -27,7 +29,7 @@ async function setup(chats: string[], history: Record<string, UserTelegramMessag
     userId: user.id, tgUserId: 1, displayName: 'Member',
     sessionEncrypted: encrypted.session_encrypted, iv: encrypted.iv, tag: encrypted.tag,
   });
-  const source = await store.createUserSource!({ userId: user.id, accountId: account.id, title: 'Мои каналы', chats });
+  const source = await store.createUserSource!({ userId: user.id, accountId: account.id, title: 'Мои каналы', chats, ...(options.folder ? { folder: options.folder } : {}) });
   const calls: Array<{ chat: string | number; minId: number }> = [];
   const client: UserTelegramClient = {
     getHistory: vi.fn(async (chat: string | number, params: { limit: number; minId: number }) => {
@@ -35,6 +37,7 @@ async function setup(chats: string[], history: Record<string, UserTelegramMessag
       return (history[String(chat)] ?? []).filter((m) => m.id > params.minId);
     }),
     getFolders: vi.fn(async () => ({ _: 'messages.dialogFilters', filters: [], tagsEnabled: false })) as unknown as UserTelegramClient['getFolders'],
+    ...(options.chatInfo ? { chatInfo: vi.fn(options.chatInfo) } : {}),
     destroy: vi.fn(async () => {}),
   };
   const sessions: string[] = [];
@@ -50,9 +53,12 @@ async function setup(chats: string[], history: Record<string, UserTelegramMessag
       return client;
     },
     now: () => NOW,
+    poolClients: options.poolClients ?? false,
   };
   return { runtime, store, user, account, source, client, calls, sessions, credit, deps };
 }
+
+const minutesLater = (deps: Awaited<ReturnType<typeof setup>>['deps'], minutes: number) => ({ ...deps, now: () => new Date(NOW.getTime() + minutes * 60_000) });
 
 describe('personal Telegram sources', () => {
   it('reads public channels with the decrypted session and credits the member', async () => {
@@ -134,5 +140,46 @@ describe('personal Telegram sources', () => {
     const shared = sources.filter((s) => s.config.userTelegram === true);
     expect(shared).toHaveLength(1);
     expect(shared[0]).toMatchObject({ kind: 'webhook', enabled: false });
+  });
+
+  // On production one source failed every fifteen minutes, 92 times a day, and each time
+  // opened a new connection and read the account's whole dialog list.
+  it('keeps the account connected between rounds and closes it after half an hour unused', async () => {
+    const t = await setup(['@jobs_public'], { jobs_public: [message(5, {})] }, { poolClients: true });
+    await pollUserTelegramSources(t.deps);
+    expect(t.sessions).toHaveLength(1);
+    expect(t.client.destroy).not.toHaveBeenCalled();
+    await pollUserTelegramSources(minutesLater(t.deps, 16));
+    expect(t.sessions).toHaveLength(1);
+    expect(t.client.destroy).not.toHaveBeenCalled();
+    await pollUserTelegramSources(minutesLater(t.deps, 48));
+    // Idle since minute 16: closed at the start of the next round, then opened again.
+    expect(t.client.destroy).toHaveBeenCalledTimes(1);
+    expect(t.sessions).toHaveLength(2);
+  });
+
+  it('a source that keeps failing is tried further and further apart', async () => {
+    const t = await setup([], {}, { folder: 'Работа' });
+    expect((await pollUserTelegramSources(t.deps)).failed).toBe(1);
+    expect((await t.store.getUserSource!(t.source.id, t.user.id))?.lastError).toBe('папка не найдена в Telegram');
+    expect((await pollUserTelegramSources(minutesLater(t.deps, 16))).sources).toBe(0);
+    expect((await pollUserTelegramSources(minutesLater(t.deps, 31))).sources).toBe(1);
+    // The second failure doubles the wait to an hour.
+    expect((await pollUserTelegramSources(minutesLater(t.deps, 47))).sources).toBe(0);
+    expect((await pollUserTelegramSources(minutesLater(t.deps, 92))).sources).toBe(1);
+    expect(t.client.destroy).toHaveBeenCalledTimes(3);
+  });
+
+  it('a private chat of a folder is never asked for its messages', async () => {
+    const t = await setup(['-1001234', '-1005678', '@jobs_public'], {
+      '-1005678': [message(7, { id: 5678, username: 'public_group' })],
+      jobs_public: [message(8, {})],
+    }, {
+      chatInfo: async (chat) => (String(chat) === '-1005678' ? { username: 'public_group' } : { username: null }),
+    });
+    const round = await pollUserTelegramSources(t.deps);
+    expect(round).toMatchObject({ found: 2, skipped: 1, failed: 0 });
+    expect(t.calls.map((call) => String(call.chat))).toEqual(['-1005678', 'jobs_public']);
+    expect((await t.store.getUserSource!(t.source.id, t.user.id))?.lastError).toContain('без публичной ссылки: 1');
   });
 });

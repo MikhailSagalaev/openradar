@@ -90,6 +90,8 @@ export async function pollSource(
   try {
     const raws = await adapter.poll(source, ctx);
     const summary = await ingestRawLeads(raws, source, deps);
+    // An adapter's cursor moves only now: a poll that fails on the way to the store is repeated.
+    await ctx.commit?.().catch(() => {});
     const result: PollSummary = {
       sourceId: source.id,
       sourceTitle: source.title,
@@ -237,16 +239,75 @@ export async function pollAll(deps: PollDeps, options: PollAllOptions = {}): Pro
     if (source.kind === 'telegram' || sourceProxyUrl(source.config)) return proxyLimit;
     return fastLimit;
   };
-  const results = await Promise.all(
-    sources.map((source) =>
+  // A few switched-off sources are tried again per tick, oldest due first.
+  const onProbation = allSources
+    .filter((source) => !source.enabled && dueForProbation(source.config, now))
+    .sort((a, b) => probationDueAt(a.config)! - probationDueAt(b.config)!)
+    .slice(0, PROBATIONS_PER_TICK);
+  const results = await Promise.all([
+    ...sources.map((source) =>
       laneFor(source)(async () => {
         if (options.deadline !== undefined && Date.now() > options.deadline) return null;
         lastPolledAt.set(source.id, Date.now());
         return pollSource(source, deps);
       }),
     ),
-  );
+    ...onProbation.map((source) =>
+      laneFor(source)(async () => {
+        const result = await pollSource(source, deps);
+        await settleProbation(source, result, deps);
+        return result;
+      }),
+    ),
+  ]);
   const skipped = results.filter((r) => r === null).length;
   if (skipped) deps.logger.warn('poll run hit its deadline; the remaining sources go first next time', { skipped });
   return results.filter((r): r is PollSummary => r !== null);
+}
+
+/** How soon a source the hygiene check switched off is tried again: an hour, then doubling, a day at most. */
+export const PROBATION_FIRST_MS = 60 * 60_000;
+export const PROBATION_MAX_MS = 24 * 60 * 60_000;
+/** Tried per tick, so an outage that switched off eighty sources does not wake them all at once. */
+export const PROBATIONS_PER_TICK = 4;
+const PROBATION_KEYS = ['autoDisableReason', 'autoDisabledAt', 'autoDisableCheckedAt', 'autoDisableChecks'] as const;
+
+/**
+ * When a source switched off by the hygiene check is due for a trial poll, or undefined. Only
+ * the check's own reasons are retried: a source a person switched off, or one parked by a
+ * cleanup («zero_leads_30d_…»), stays off until someone turns it back on.
+ *
+ * Nothing retried them before: hh.ru answered 502 for a day, seventy-one feeds were switched
+ * off, and eleven days after hh.ru recovered they were still off.
+ */
+export function probationDueAt(config: Record<string, unknown>): number | undefined {
+  const reason = typeof config.autoDisableReason === 'string' ? config.autoDisableReason : '';
+  if (!/^(?:dead_endpoint:|chronic_failure_24h \()/.test(reason)) return undefined;
+  const disabledAt = Date.parse(typeof config.autoDisabledAt === 'string' ? config.autoDisabledAt : '');
+  if (!Number.isFinite(disabledAt)) return undefined;
+  const checkedAt = Date.parse(typeof config.autoDisableCheckedAt === 'string' ? config.autoDisableCheckedAt : '');
+  const checks = typeof config.autoDisableChecks === 'number' && config.autoDisableChecks >= 0 ? config.autoDisableChecks : 0;
+  return (Number.isFinite(checkedAt) ? checkedAt : disabledAt) + Math.min(PROBATION_FIRST_MS * 2 ** Math.min(checks, 8), PROBATION_MAX_MS);
+}
+
+function dueForProbation(config: Record<string, unknown>, now: number): boolean {
+  const due = probationDueAt(config);
+  return due !== undefined && due <= now;
+}
+
+/** A trial poll that answers brings the source back; one that fails moves the next trial further away. */
+async function settleProbation(source: SourceRecord, result: PollSummary, deps: PollDeps): Promise<void> {
+  const now = new Date().toISOString();
+  if (result.error) {
+    const checks = typeof source.config.autoDisableChecks === 'number' ? source.config.autoDisableChecks : 0;
+    await deps.store.updateSource(source.id, {
+      config: { ...source.config, autoDisableCheckedAt: now, autoDisableChecks: checks + 1 },
+    }).catch(() => {});
+    return;
+  }
+  const config: Record<string, unknown> = { ...source.config };
+  for (const key of PROBATION_KEYS) delete config[key];
+  config.revivedAt = now;
+  await deps.store.updateSource(source.id, { enabled: true, config });
+  deps.logger.info('source revived by a trial poll', { sourceId: source.id, title: source.title, wasOffSince: source.config.autoDisabledAt });
 }

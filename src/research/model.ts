@@ -170,12 +170,44 @@ export function parseModelAnswer(content: string): ModelFacts | undefined {
 
 const GIGACHAT_MODEL = 'GigaChat-2-Pro';
 const STOP = new Set([401, 402, 403]);
+/** The model or the whole endpoint is gone: retrying it inside the cooldown would change nothing. */
+const GONE = new Set([404, 410]);
+/** How long the queue waits after the endpoint failed to answer twice in a row. */
+const UNREACHABLE_PAUSE_MS = 5 * 60_000;
 
-/** Auth or quota: the batch pauses instead of burning the queue. */
+/** Auth or quota: the batch pauses instead of burning the queue. `reason` is what the endpoint said. */
 export class ExtractStoppedError extends Error {
-  constructor(readonly status: number) {
-    super(`Model extraction stopped: HTTP ${status}`);
+  constructor(
+    readonly status: number,
+    readonly reason: string | undefined = undefined,
+  ) {
+    super(`Model extraction stopped: HTTP ${status}${reason ? ` (${reason})` : ''}`);
   }
+}
+
+/**
+ * The endpoint did not answer: a network error or a 5xx. The post is not to blame, so it is
+ * never marked failed; after two in a row the rest of the queue waits a few minutes.
+ */
+export class ExtractUnreachableError extends Error {
+  readonly retryMs = UNREACHABLE_PAUSE_MS;
+
+  constructor(detail: string) {
+    super(`Model extraction endpoint unreachable: ${detail}`);
+  }
+}
+
+/** A refusal's body, on one line: «AccessDenied.Unpurchased» is worth more than a bare 403. */
+async function refusalReason(response: Response): Promise<string | undefined> {
+  const body = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  try {
+    const error = (JSON.parse(body) as { error?: { code?: unknown; message?: unknown } }).error;
+    if (typeof error?.code === 'string' && error.code) return error.code;
+    if (typeof error?.message === 'string' && error.message) return error.message.slice(0, 160);
+  } catch {
+    // Not JSON: the raw body says what it says.
+  }
+  return body || undefined;
 }
 
 export function modelName(env: Env): string {
@@ -188,9 +220,11 @@ export function extractModelCascade(env: Env): string[] {
   return fallback && fallback !== primary ? [primary, fallback] : [primary];
 }
 
+/** GigaChat alone is enough: it is the pool's last resort when its key is set. */
 export function extractionEnabled(env: Env): boolean {
-  const key = env.RADAR_EXTRACT_PROVIDER === 'gigachat' ? env.GIGACHAT_AUTH_KEY : env.OPENAI_API_KEY;
-  return env.RADAR_EXTRACT_ENABLED && Boolean(key || env.RADAR_EXTRACT_PROVIDERS?.length);
+  if (!env.RADAR_EXTRACT_ENABLED) return false;
+  if (env.RADAR_EXTRACT_PROVIDER === 'gigachat') return Boolean(env.GIGACHAT_AUTH_KEY);
+  return Boolean(env.OPENAI_API_KEY || env.RADAR_EXTRACT_PROVIDERS?.length || env.GIGACHAT_AUTH_KEY);
 }
 
 interface ChatResponse {
@@ -219,7 +253,7 @@ async function askModel(
   provider?: ExtractProvider,
 ): Promise<ModelFacts | undefined> {
   const { env } = deps;
-  const gigachat = env.RADAR_EXTRACT_PROVIDER === 'gigachat';
+  const gigachat = env.RADAR_EXTRACT_PROVIDER === 'gigachat' || provider?.gigachat === true;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   try {
@@ -246,9 +280,9 @@ async function askModel(
       if (gigachat) markGigachatBusy(ms);
       throw new GigachatBusyError('chat', ms);
     }
-    if (STOP.has(response.status)) {
+    if (STOP.has(response.status) || GONE.has(response.status)) {
       if (gigachat && response.status === 401) resetGigachatToken();
-      throw new ExtractStoppedError(response.status);
+      throw new ExtractStoppedError(response.status, await refusalReason(response));
     }
     if (!response.ok) {
       if (gigachat && response.status === 401) resetGigachatToken();
@@ -256,6 +290,7 @@ async function askModel(
       if (!gigachat && useSchema && response.status === 400) {
         return askModel(lead, model, deps, false, provider);
       }
+      if (response.status >= 500) throw new ExtractUnreachableError(`HTTP ${response.status}`);
       deps.logger.warn('model extraction HTTP error', { status: response.status, model, body: (await response.text().catch(() => '')).slice(0, 200) });
       return undefined;
     }
@@ -290,11 +325,13 @@ async function askModelBatch(
   provider?: ExtractProvider,
 ): Promise<(ModelFacts | undefined)[] | undefined> {
   const { env } = deps;
+  const gigachat = provider?.gigachat === true || env.RADAR_EXTRACT_PROVIDER === 'gigachat';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45_000);
   try {
     const base = provider?.baseUrl ?? env.OPENAI_BASE_URL;
-    const key = provider?.apiKey ?? env.OPENAI_API_KEY;
+    // GigaChat takes a short-lived token for its key; the other endpoints take the key itself.
+    const key = gigachat ? await gigachatToken(env, deps.fetchImpl, controller.signal) : (provider?.apiKey ?? env.OPENAI_API_KEY);
     const posts = leads.map((lead, i) => ({ i, title: scrubContacts(lead.title), text: scrubContacts(lead.text).slice(0, 2500) }));
     const response = await deps.fetchImpl(`${base.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
@@ -303,18 +340,26 @@ async function askModelBatch(
       ...(deps.dispatcher ? { dispatcher: deps.dispatcher } : {}),
       body: JSON.stringify({
         model,
-        ...responseFormat(false, useSchema, extractBatchResponseSchema()),
+        ...responseFormat(gigachat, useSchema, extractBatchResponseSchema()),
         messages: [
           { role: 'system', content: `${SYSTEM_PROMPT}\n\n${BATCH_INSTRUCTION}` },
           { role: 'user', content: JSON.stringify({ posts }) },
         ],
       }),
     } as RequestInit);
-    if (response.status === 429) throw new GigachatBusyError('chat', retryAfterMs(response));
-    if (STOP.has(response.status)) throw new ExtractStoppedError(response.status);
+    if (response.status === 429) {
+      const ms = retryAfterMs(response);
+      if (gigachat) markGigachatBusy(ms);
+      throw new GigachatBusyError('chat', ms);
+    }
+    if (STOP.has(response.status) || GONE.has(response.status)) {
+      if (gigachat && response.status === 401) resetGigachatToken();
+      throw new ExtractStoppedError(response.status, await refusalReason(response));
+    }
     if (!response.ok) {
       // Some hosts reject json_schema: retry once with plain json_object.
       if (useSchema && response.status === 400) return askModelBatch(leads, model, deps, false, provider);
+      if (response.status >= 500) throw new ExtractUnreachableError(`HTTP ${response.status}`);
       deps.logger.warn('batch extraction HTTP error', { status: response.status, model, body: (await response.text().catch(() => '')).slice(0, 200) });
       return undefined;
     }
@@ -323,6 +368,14 @@ async function askModelBatch(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Auth, quota and busy answers pass through unchanged; anything else means the endpoint did not answer. */
+function rethrowOrUnreachable(error: unknown, logger: Logger, what: string): never {
+  if (error instanceof ExtractStoppedError || error instanceof GigachatBusyError || error instanceof ExtractUnreachableError) throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  logger.warn(`${what} failed`, { error: message });
+  throw new ExtractUnreachableError(message);
 }
 
 /** Batched extract with the same cascade/rotation contract as extractWithModel. */
@@ -338,9 +391,10 @@ export async function extractBatchWithModel(
     return fallback && fallback !== provider.model ? [provider.model, fallback] : [provider.model];
   };
   const tryProvider = async (provider?: ExtractProvider) => {
-    const proxyUrl = provider?.proxyUrl?.trim() ?? env.RADAR_EXTRACT_PROXY_URL?.trim();
+    const gigachat = provider?.gigachat === true || env.RADAR_EXTRACT_PROVIDER === 'gigachat';
+    const proxyUrl = gigachat ? undefined : provider?.proxyUrl?.trim() ?? env.RADAR_EXTRACT_PROXY_URL?.trim();
     const dispatcher = !injected && proxyUrl ? getProxyAgent(proxyUrl) : undefined;
-    const fetchImpl = injected ?? (dispatcher ? (undiciFetch as unknown as typeof fetch) : fetch);
+    const fetchImpl = injected ?? (gigachat ? gigachatFetch : (dispatcher ? (undiciFetch as unknown as typeof fetch) : fetch));
     const callDeps = { env, logger: deps.logger, fetchImpl, dispatcher };
     for (const model of cascadeFor(provider)) {
       const results = await askModelBatch(leads, model, callDeps, true, provider);
@@ -352,22 +406,20 @@ export async function extractBatchWithModel(
     if (!deps.providers || deps.providers.size === 0) return await tryProvider();
     for (;;) {
       const provider = deps.providers.current();
-      if (!provider) throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402);
+      if (!provider) throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402, deps.providers.lastPark()?.reason);
       try {
         return await tryProvider(provider);
       } catch (error) {
         if (error instanceof ExtractStoppedError) {
-          deps.providers.park(provider, error.status);
-          deps.logger.warn('extract provider parked, rotating', { baseUrl: provider.baseUrl, status: error.status });
+          deps.providers.park(provider, error.status, error.reason);
+          deps.logger.warn('extract provider parked, rotating', { baseUrl: provider.baseUrl, status: error.status, reason: error.reason });
           continue;
         }
         throw error;
       }
     }
   } catch (error) {
-    if (error instanceof ExtractStoppedError) throw error;
-    deps.logger.warn('batch extraction failed', { error: error instanceof Error ? error.message : String(error) });
-    return undefined;
+    rethrowOrUnreachable(error, deps.logger, 'batch extraction');
   }
 }
 
@@ -376,7 +428,7 @@ export async function extractWithModel(
   deps: { env: Env; logger: Logger; fetchImpl?: typeof fetch; providers?: ExtractProviderPool },
 ): Promise<{ facts: ModelFacts; model: string } | undefined> {
   const { env } = deps;
-  const gigachat = env.RADAR_EXTRACT_PROVIDER === 'gigachat';
+  const gigachatOnly = env.RADAR_EXTRACT_PROVIDER === 'gigachat';
   const injected = deps.fetchImpl && deps.fetchImpl !== globalThis.fetch ? deps.fetchImpl : undefined;
   const cascadeFor = (provider?: ExtractProvider): string[] => {
     if (!provider) return extractModelCascade(env);
@@ -384,7 +436,8 @@ export async function extractWithModel(
     return fallback && fallback !== provider.model ? [provider.model, fallback] : [provider.model];
   };
   const tryProvider = async (provider?: ExtractProvider): Promise<{ facts: ModelFacts; model: string } | undefined> => {
-    const proxyUrl = provider?.proxyUrl?.trim() ?? env.RADAR_EXTRACT_PROXY_URL?.trim();
+    const gigachat = gigachatOnly || provider?.gigachat === true;
+    const proxyUrl = gigachat ? undefined : provider?.proxyUrl?.trim() ?? env.RADAR_EXTRACT_PROXY_URL?.trim();
     const dispatcher = (!gigachat && !injected && proxyUrl) ? getProxyAgent(proxyUrl) : undefined;
     const fetchImpl = injected ?? (gigachat ? gigachatFetch : (dispatcher ? (undiciFetch as unknown as typeof fetch) : fetch));
     const callDeps = { env, logger: deps.logger, fetchImpl, dispatcher };
@@ -395,27 +448,25 @@ export async function extractWithModel(
     return undefined;
   };
   try {
-    // No pool (or GigaChat): the single configured provider, exactly as before.
-    if (gigachat || !deps.providers || deps.providers.size === 0) return await tryProvider();
+    // No pool (or GigaChat alone): the single configured provider, exactly as before.
+    if (gigachatOnly || !deps.providers || deps.providers.size === 0) return await tryProvider();
     for (;;) {
       const provider = deps.providers.current();
       // Every provider is parked: stop the batch with the status that killed the last one.
-      if (!provider) throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402);
+      if (!provider) throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402, deps.providers.lastPark()?.reason);
       try {
         return await tryProvider(provider);
       } catch (error) {
         if (error instanceof ExtractStoppedError) {
-          deps.providers.park(provider, error.status);
-          deps.logger.warn('extract provider parked, rotating', { baseUrl: provider.baseUrl, status: error.status });
+          deps.providers.park(provider, error.status, error.reason);
+          deps.logger.warn('extract provider parked, rotating', { baseUrl: provider.baseUrl, status: error.status, reason: error.reason });
           continue;
         }
         throw error;
       }
     }
   } catch (error) {
-    if (error instanceof GigachatBusyError || error instanceof ExtractStoppedError) throw error;
-    deps.logger.warn('model extraction failed', { error: error instanceof Error ? error.message : String(error) });
-    return undefined;
+    rethrowOrUnreachable(error, deps.logger, 'model extraction');
   }
 }
 
@@ -428,6 +479,8 @@ export interface ExtractionSummary {
   pausedMs?: number;
   /** Auth or quota: pause the runner. */
   stopped?: number;
+  /** What the endpoint said when it stopped the batch («AccessDenied.Unpurchased»). */
+  stoppedReason?: string;
 }
 
 /**
@@ -462,7 +515,8 @@ export async function runModelExtraction(
       if (error instanceof ExtractStoppedError) {
         summary.failed++;
         summary.stopped = error.status;
-        deps.logger.warn('model extraction stopped', { status: error.status });
+        if (error.reason) summary.stoppedReason = error.reason;
+        deps.logger.warn('model extraction stopped', { status: error.status, reason: error.reason });
         return true;
       }
       if (error instanceof GigachatBusyError) {
@@ -473,15 +527,35 @@ export async function runModelExtraction(
       }
       throw error;
     };
+    let unreachableInRow = 0;
+    /**
+     * The endpoint, not the post, failed to answer. The first time the next post is tried; the
+     * second time in a row the rest of the queue waits. Nothing is marked failed either way.
+     */
+    const unreachable = (error: unknown): boolean => {
+      if (!(error instanceof ExtractUnreachableError)) return false;
+      unreachableInRow++;
+      if (unreachableInRow < 2) {
+        deps.logger.warn('model extraction endpoint did not answer, moving on', { error: error.message });
+        return false;
+      }
+      summary.pausedMs = Math.max(summary.pausedMs ?? 0, error.retryMs);
+      deps.logger.warn('model extraction paused', { reason: error.message });
+      return true;
+    };
+    /** True when the rest of the queue is left for the next run; stopOrPause rethrows what it does not know. */
+    const drainQueue = (error: unknown): boolean =>
+      error instanceof ExtractUnreachableError ? unreachable(error) : stopOrPause(error);
     const handleSingle = async (lead: NonNullable<ReturnType<(typeof queue)['shift']>>): Promise<void> => {
       summary.asked++;
       let result: { facts: ModelFacts; model: string } | undefined;
       try {
         result = await extractWithModel(lead, deps);
       } catch (error) {
-        if (stopOrPause(error)) queue.length = 0;
+        if (drainQueue(error)) queue.length = 0;
         return;
       }
+      unreachableInRow = 0;
       if (!result) {
         summary.failed++;
         // Leave the queue: a hard failure on this post should not be retried every two minutes.
@@ -510,9 +584,10 @@ export async function runModelExtraction(
         try {
           batchResult = await extractBatchWithModel(chunk, deps);
         } catch (error) {
-          if (stopOrPause(error)) queue.length = 0;
+          if (drainQueue(error)) queue.length = 0;
           break;
         }
+        unreachableInRow = 0;
         if (batchResult) {
           for (const [i, lead] of chunk.entries()) {
             const facts = batchResult.results[i];

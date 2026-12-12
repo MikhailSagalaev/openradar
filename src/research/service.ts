@@ -3,10 +3,11 @@
  * and frozen monthly snapshots, saved once the month is over.
  */
 import type { Store } from '../core/store.ts';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { gunzipSync, gzipSync } from 'node:zlib';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { join } from 'node:path';
 import { deriveRecord, type DeriveOptions, type ResearchRecord } from './derive.ts';
+import { writeGzipJson } from './snapshot-file.ts';
 import { ratesOf } from './fx.ts';
 import { MONTHS_GEN, buildReport, livePeriod, monthPeriod, REPORT_VERSION, type DatasetCoverage, type Report } from './report.ts';
 import { loadValidation } from './validation.ts';
@@ -46,16 +47,31 @@ let cachedRecordsPeriod: { from: string; to: string } | undefined;
  */
 const SNAPSHOT_FILE = join('data', 'cache', 'live-report.json.gz');
 
-/** Save the built report and records so a restart serves them before the first live build. */
-export function saveLiveSnapshot(dir = '.'): void {
-  if (!cached) return;
+type Snapshot = { at: number; report: Report; records: ResearchRecord[] };
+
+/** The snapshot as JSON in parts: what one JSON.stringify of the whole object would write. */
+export function* liveSnapshotParts(snapshot: Snapshot): Generator<string> {
+  yield '{"at":';
+  yield JSON.stringify(snapshot.at);
+  yield ',"report":';
+  yield JSON.stringify(snapshot.report);
+  yield ',"records":[';
+  for (const [index, record] of snapshot.records.entries()) {
+    if (index) yield ',';
+    yield JSON.stringify(record);
+  }
+  yield ']}';
+}
+
+/**
+ * Save the built report and records so a restart serves them before the first live build.
+ * Compressed off the main thread, one record at a time.
+ */
+export async function saveLiveSnapshot(dir = '.'): Promise<void> {
+  const snapshot = cached;
+  if (!snapshot) return;
   try {
-    const file = join(dir, SNAPSHOT_FILE);
-    mkdirSync(dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    const gz = gzipSync(Buffer.from(JSON.stringify({ at: cached.at, report: cached.report, records: cached.records })), { level: 6 });
-    writeFileSync(tmp, gz);
-    renameSync(tmp, file);
+    await writeGzipJson(join(dir, SNAPSHOT_FILE), () => liveSnapshotParts(snapshot));
   } catch {
     // A snapshot is a convenience: a full disk must not break the live report.
   }
@@ -154,7 +170,7 @@ async function buildLive(store: Store, now: Date, options: DeriveOptions): Promi
   const report = withRates(buildReport(records, period, 'live', now, loadValidation(now)), await store.listFxRates?.(), period.to);
   report.dataset = datasetCoverageOf(records, now);
   cached = { at: now.getTime(), report, records };
-  saveLiveSnapshot();
+  void saveLiveSnapshot();
   return cached;
 }
 

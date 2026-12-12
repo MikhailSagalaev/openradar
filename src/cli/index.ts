@@ -22,7 +22,7 @@ import { accessPolicyFromEnv, createRuntime, type Runtime } from '../runtime.ts'
 import { delayMinutes, visibleBefore } from '../core/access.ts';
 import { createApp, startSubscriptionBot, subscriptionDeps, userTelegramDeps } from '../server/app.ts';
 import { pollUserTelegramSources } from '../pipeline/user-telegram.ts';
-import { deliverDueSubscriptions, deliverLeadClosedToSubscriptions } from '../pipeline/subscriptions.ts';
+import { deliverDueSubscriptions, deliverLeadClosedToSubscriptions, telegramApi } from '../pipeline/subscriptions.ts';
 import { leadEvents } from '../core/events.ts';
 import { startServer } from '../server/index.ts';
 import { flushUsage, stopUsageFlush } from '../server/usage.ts';
@@ -432,6 +432,28 @@ function buildProgram(): Command {
           process.exitCode = 1;
         }
       });
+    });
+
+  program
+    .command('notify <text>')
+    .description('Send a message to the admin Telegram chat (RADAR_ADMIN_CHAT_ID); scripts/health-watchdog.sh uses it')
+    .action(async (text: string) => {
+      const env = loadEnv();
+      const chatId = env.RADAR_ADMIN_CHAT_ID ?? env.TELEGRAM_CHAT_ID;
+      if (!env.TELEGRAM_BOT_TOKEN || !chatId) {
+        console.error('Не заданы RADAR_ADMIN_CHAT_ID и TELEGRAM_BOT_TOKEN: некому отправить сообщение.');
+        process.exitCode = 1;
+        return;
+      }
+      const result = await telegramApi(
+        { TELEGRAM_BOT_TOKEN: env.TELEGRAM_BOT_TOKEN, RADAR_PROXY_URL: env.RADAR_PROXY_URL },
+        'sendMessage',
+        { chat_id: chatId, text, disable_web_page_preview: true },
+      );
+      if (!result.ok) {
+        console.error(`Telegram отказал: HTTP ${result.status}${result.description ? ` (${result.description})` : ''}.`);
+        process.exitCode = 1;
+      }
     });
 
   program

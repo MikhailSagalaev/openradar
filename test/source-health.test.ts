@@ -54,6 +54,13 @@ describe('source state', () => {
       }),
     ).toMatchObject({ quarantine: true, reason: expect.stringContaining('dead_endpoint') });
 
+    // A channel without the web preview answers 200 with no posts: a dead endpoint the same way.
+    for (const error of ['Telegram channel has no public preview: @jobs is private or does not exist', 'Telegram channel dead: last post 214 days ago (2026-05-13)']) {
+      expect(
+        shouldQuarantineSource({ source, failedInRow: 3, lastRun: run(error), last24h: { ...day(6, 0), errors: 6 } }),
+      ).toMatchObject({ quarantine: true, reason: expect.stringContaining('dead_endpoint') });
+    }
+
     // Chronic failure (12+ failed runs in 24h, 0 found) is quarantined
     expect(
       shouldQuarantineSource({

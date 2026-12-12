@@ -265,11 +265,23 @@ function isLocationOrMetadataLine(line: string): boolean {
   return pureMarkers.test(trimmed);
 }
 
-/** Leading and trailing hashtags are channel tags, not title words («#ищу — #ищу»). */
+/** Hashtags that name the channel's topic, never a post of its own: a title does not start with them. */
+const TAG_WORDS = /^(?:вакансия|вакансии|работа|работу|удаленка|удалёнка|удаленнаяработа|удалённаяработа|ищу|ищем|job|jobs|hiring|vacancy|vacancies|remote|remotework|freelance|фриланс|заказ|заказы|проект|проекты)$/i;
+
+/**
+ * Leading and trailing hashtags are channel tags, not title words («#ищу — #ищу»). But a
+ * hashtag glued to a lower-case continuation is the title's own first word: «#Специалист по
+ * проверке карточек товаров» read as «по проверке карточек товаров» on one post in twenty.
+ */
 function stripEdgeHashtags(title: string): string {
-  return title
-    // A bare «#» before a space (a broken tag) is consumed too, but never the word after it.
-    .replace(/^(?:\s*(?:#[\wа-яё_-]+|#(?=\s)|[—–-]))+/giu, '')
+  // Whole tags, each followed by a space, and then the tag the title runs on from.
+  const glued = /^(?:\s*(?:#[\wа-яё_-]+|#(?=\s)|[—–-])\s+)*?(#[\wа-яё_-]+)(?=\s+[a-zа-яё])/iu.exec(title);
+  const word = glued?.[1];
+  const lead = word && !TAG_WORDS.test(word.slice(1))
+    ? `${word.slice(1)}${title.slice(glued![0].length)}`
+    : title.replace(/^(?:\s*(?:#[\wа-яё_-]+|#(?=\s)|[—–-]))+/giu, '');
+  // A bare «#» before a space (a broken tag) is consumed too, but never the word after it.
+  return lead
     .replace(/(?:\s*#[\wа-яё_-]+)+$/giu, '')
     .replace(/^[\s—–-]+/, '')
     .trim();

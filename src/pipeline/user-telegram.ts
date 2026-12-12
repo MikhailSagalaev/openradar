@@ -4,10 +4,11 @@
  * and sends what it finds to the shared feed, credited to the member.
  *
  * Only public channels and groups (ones with a @username) are read. Private chats, chats
- * without a public link and dialogs with people are skipped: their members never agreed to a
- * public feed, and the hub would be publishing someone's correspondence.
+ * without a public link and dialogs with people are skipped before a single message of theirs
+ * is asked for: their members never agreed to a public feed, and the hub would be publishing
+ * someone's correspondence.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { IngestDeps, IngestOutcome } from './ingest.ts';
 import { ingestRawLead } from './ingest.ts';
 import type { TelegramClient } from '@mtcute/node';
@@ -27,6 +28,10 @@ const SOURCES_PER_ROUND = 10;
 const CHATS_PER_SOURCE = 30;
 /** A busy group writes more than 30 posts between two rounds, and a skipped post is never read again. */
 const MESSAGES_PER_CHAT = 100;
+/** A connected account is kept for the next round and dropped after this long unused. */
+export const CLIENT_IDLE_MS = 30 * 60_000;
+/** A source that keeps failing is read this many intervals later, doubling, this long at most. */
+export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * 60_000;
 
 /** The part of an mtcute message this reader looks at. */
 export interface UserTelegramMessage {
@@ -43,6 +48,11 @@ export interface UserTelegramMessage {
 export interface UserTelegramClient {
   getHistory(chat: string | number, params: { limit: number; minId: number }): Promise<UserTelegramMessage[]>;
   getFolders: TelegramClient['getFolders'];
+  /**
+   * A chat's public username, or null when it has none. Set by the real client: a private chat
+   * is then known before any of its messages is read.
+   */
+  chatInfo?(chat: string | number): Promise<{ username: string | null } | null>;
   destroy(): Promise<void>;
 }
 
@@ -56,6 +66,8 @@ export interface UserTelegramDeps {
   credit?: (userId: number, outcome: IngestOutcome) => Promise<void>;
   openClient?: (session: string) => Promise<UserTelegramClient>;
   now?: () => Date;
+  /** False keeps a client open for the next round; an account is connected once per half hour, not once per read. */
+  poolClients?: boolean;
 }
 
 export interface UserTelegramRound {
@@ -68,22 +80,56 @@ export interface UserTelegramRound {
 
 /** Telegram's answers for a session that no longer works: the member has to link it again. */
 const DEAD_SESSION_RE = /AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/;
+/** A username names a public chat by itself; anything else (a numeric id, an invite link) has to be looked up. */
+const USERNAME = /^[a-z][a-z0-9_]{3,31}$/i;
 
 async function defaultOpenClient(session: string): Promise<UserTelegramClient> {
   const client = await newTelegramClient();
   try {
     await client.importSession(session);
     await client.connect();
-    // The storage starts empty: reading the dialogs once lets folder chats be named by id.
-    for await (const _dialog of client.iterDialogs({ limit: 300 })) {
+    // The storage starts empty: reading the dialogs once lets folder chats be resolved by id.
+    for await (const _dialog of client.iterDialogs({ limit: 1000 })) {
       // only fills the peer cache
     }
   } catch (error) {
     await client.destroy().catch(() => {});
     throw error;
   }
-  return client as unknown as UserTelegramClient;
+  // The messages are mtcute's own: readSource turns each into a plain one, where a chat with
+  // no message link is a known case.
+  return Object.assign(client as unknown as UserTelegramClient, {
+    // The peer cache, not the network: the dialogs were read when the client connected.
+    chatInfo: async (chat: string | number) => {
+      const peer = await client.getPeer(Number(chat));
+      return peer ? { username: peer.username ?? null } : null;
+    },
+  });
 }
+
+/** Connected accounts by session, waiting for the next round. The key is a hash: the session itself stays out of the key. */
+const idleClients = new Map<string, { client: UserTelegramClient; idleSince: number }>();
+
+/** Closes the accounts nobody read for half an hour; returns the clients still kept. */
+async function releaseIdleClients(now: number): Promise<void> {
+  for (const [key, idle] of idleClients) {
+    if (now - idle.idleSince >= CLIENT_IDLE_MS) {
+      idleClients.delete(key);
+      await idle.client.destroy().catch(() => {});
+    }
+  }
+}
+
+/** Sources in a row that failed, and when the next try is. Forgotten on success and on restart. */
+const backingOff = new Map<string, { failures: number; notBefore: number }>();
+
+/** Tests only. */
+export function resetUserTelegramState(): void {
+  idleClients.clear();
+  backingOff.clear();
+}
+
+const clientKey = (session: string): string => createHash('sha256').update(session).digest('hex').slice(0, 16);
 
 /** The one passive source row the posts of all personal sources are filed under. */
 export async function sharedUserTelegramSource(store: Store): Promise<SourceRecord> {
@@ -104,10 +150,13 @@ export async function pollUserTelegramSources(deps: UserTelegramDeps): Promise<U
   const store = deps.store;
   if (!store.listDueUserSources || !store.getTelegramAccount || !store.updateUserSource) return round;
   const now = deps.now?.() ?? new Date();
-  const due = await store.listDueUserSources(new Date(now.getTime() - USER_TELEGRAM_INTERVAL_MS).toISOString(), SOURCES_PER_ROUND);
-  if (!due.length) return round;
+  await releaseIdleClients(now.getTime());
+  // More than a round's worth is asked for, so sources waiting out a failure do not hide the others.
+  const due = await store.listDueUserSources(new Date(now.getTime() - USER_TELEGRAM_INTERVAL_MS).toISOString(), SOURCES_PER_ROUND * 3);
+  const ready = due.filter((source) => (backingOff.get(source.id)?.notBefore ?? 0) <= now.getTime()).slice(0, SOURCES_PER_ROUND);
+  if (!ready.length) return round;
   const shared = await sharedUserTelegramSource(store);
-  for (const source of due) {
+  for (const source of ready) {
     round.sources++;
     await readSource(source, shared, deps, round, now);
   }
@@ -149,13 +198,19 @@ async function readSource(
   if (!account || account.status !== 'active') return;
 
   let client: UserTelegramClient | undefined;
+  let sessionKey: string | undefined;
+  let failed = false;
+  let keepForNextRound = false;
   try {
     const session = decryptTelegramSession(
       { session_encrypted: account.sessionEncrypted, iv: account.iv, tag: account.tag },
       deps.masterSecret,
       source.userId,
     );
-    client = await (deps.openClient ?? defaultOpenClient)(session);
+    sessionKey = clientKey(session);
+    const idle = idleClients.get(sessionKey);
+    if (idle) idleClients.delete(sessionKey);
+    client = idle?.client ?? await (deps.openClient ?? defaultOpenClient)(session);
     const fromFolder = source.folder ? await folderChats(client, `user:${source.id}`, source.folder) : [];
     const chats = [...new Set([...source.chats, ...fromFolder])].slice(0, CHATS_PER_SOURCE);
     const cursors = { ...source.cursors };
@@ -163,14 +218,34 @@ async function readSource(
     let skippedChats = 0;
     const failedChats: string[] = [];
     for (let i = 0; i < chats.length; i++) {
+      // The chat as the member wrote it keys its cursor; what Telegram is asked for is the normalised form.
       const chat = chats[i]!;
+      const peer = normalizeChat(chat).toString();
       if (i > 0 && process.env.NODE_ENV !== 'test') {
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
 
+      // A chat that is not named by a username is asked what it is first: a private one is
+      // never read, not even to be discarded a moment later.
+      if (!USERNAME.test(peer) && client.chatInfo) {
+        let publicName: string | null | undefined;
+        try {
+          publicName = (await client.chatInfo(peer))?.username ?? null;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (DEAD_SESSION_RE.test(message)) throw error;
+          publicName = null;
+        }
+        if (!publicName) {
+          skippedChats++;
+          round.skipped++;
+          continue;
+        }
+      }
+
       let history: UserTelegramMessage[];
       try {
-        history = await client.getHistory(normalizeChat(chat), { limit: MESSAGES_PER_CHAT, minId: cursors[chat] ?? 0 });
+        history = await client.getHistory(normalizeChat(peer), { limit: MESSAGES_PER_CHAT, minId: cursors[chat] ?? 0 });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (DEAD_SESSION_RE.test(message)) throw error;
@@ -218,7 +293,10 @@ async function readSource(
       !chats.length ? 'в папке нет каналов и групп' : '',
     ].filter(Boolean);
     await finish({ lastError: notes.length ? notes.join('; ') : null, lastCount: found, cursors });
+    backingOff.delete(source.id);
+    keepForNextRound = deps.poolClients !== false;
   } catch (error) {
+    failed = true;
     round.failed++;
     const message = error instanceof Error ? error.message : String(error);
     if (DEAD_SESSION_RE.test(message)) {
@@ -228,7 +306,15 @@ async function readSource(
       deps.logger.warn('personal Telegram source failed', { source: source.id, error: message });
       await finish({ lastError: message.startsWith('Telegram folder not found') ? 'папка не найдена в Telegram' : 'не удалось прочитать, попробуем позже', lastCount: 0 });
     }
+    // A source that failed every fifteen minutes opened a connection each time, 92 a day.
+    const failures = (backingOff.get(source.id)?.failures ?? 0) + 1;
+    const wait = Math.min(USER_TELEGRAM_INTERVAL_MS * 2 ** Math.min(failures, 8), FAILURE_BACKOFF_MAX_MS);
+    backingOff.set(source.id, { failures, notBefore: now.getTime() + wait });
   } finally {
-    await client?.destroy().catch(() => {});
+    if (client && sessionKey && keepForNextRound && !failed) {
+      idleClients.set(sessionKey, { client, idleSince: now.getTime() });
+    } else {
+      await client?.destroy().catch(() => {});
+    }
   }
 }

@@ -83,6 +83,7 @@ import { getTranslations, resolveLang, translateSkill, translateSourceTitle, typ
 import { canSeeContacts, delayMinutes, viewerCanSeeLead, visibleBefore } from '../core/access.ts';
 import { isSharedLeadLink } from '../core/share-link.ts';
 import { redactLead } from '../core/contacts.ts';
+import { eventLoopLag, memoryStats } from '../core/memory.ts';
 import { observationToRawLead, parseObservation } from '../core/observation.ts';
 import { isNostrAuthHeader, verifyHttpAuth } from '../net/protocol.ts';
 import { parseModerators } from '../hub/service.ts';
@@ -1271,6 +1272,10 @@ export function createApp(runtime: Runtime): Hono {
       // Which sources answer and which bring nothing; silent ones are counted as zero by the
       // /research index, so the monitor has to see them as silent, not as an absence of news.
       sourceHealth: await sourceHealthSummary(c, runtime),
+      // Heap against its limit and the event-loop lag: the process ran out of heap twice a day
+      // and /health said nothing. Numbers only, nothing about the box.
+      memory: memoryStats(),
+      eventLoop: eventLoopLag(),
       services: services.map((s) => ({
         name: s.name,
         label: s.label,
@@ -1673,14 +1678,18 @@ ${jsonForScript({
   // microcache (docs/OPS_BOT_AND_MEMORY.md) does the same at the edge; this protects the
   // origin when nginx is bypassed (e.g. the nip.io test host).
   const leadCardTtlMs = runtime.env.RADAR_LEAD_CACHE_SEC * 1000;
+  // One guest card is 25–35 KB of HTML. Expired cards used to go out only once 5,000 distinct
+  // ones had been rendered, and crawlers ask for 49,000 different cards in a day: hundreds of
+  // megabytes of dead pages stayed in a heap whose whole limit is 1.5 GB.
+  const LEAD_CARD_CACHE_MAX = 1000;
   const leadCardCache = new Map<string, { at: number; html: Promise<string> }>();
   const cachedLeadCard = (key: string, render: () => Promise<string>): Promise<string> => {
     const cached = leadCardCache.get(key);
     if (cached && Date.now() - cached.at < leadCardTtlMs) return cached.html;
-    if (leadCardCache.size > 5000) {
+    if (leadCardCache.size >= LEAD_CARD_CACHE_MAX) {
       const now = Date.now();
       for (const [k, v] of leadCardCache) if (now - v.at >= leadCardTtlMs) leadCardCache.delete(k);
-      if (leadCardCache.size > 5000) leadCardCache.clear();
+      if (leadCardCache.size >= LEAD_CARD_CACHE_MAX) leadCardCache.clear();
     }
     const html = render().catch((error) => {
       leadCardCache.delete(key);
