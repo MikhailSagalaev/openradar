@@ -32,9 +32,11 @@ describe('source adapters', () => {
       pollContext(fixture('telegram.html')),
     );
     expect(leads).toHaveLength(2);
-    expect(leads[0]?.externalId).toBe('tg:test:1');
-    expect(leads[0]?.url).toBe('https://t.me/test/1');
-    expect(leads[0]?.publishedAt).toBe('2026-10-21T10:00:00+00:00');
+    // The page runs from the oldest post to the newest; the adapter returns the newest first.
+    expect(leads[0]?.externalId).toBe('tg:test:2');
+    expect(leads[0]?.url).toBe('https://t.me/test/2');
+    expect(leads[0]?.publishedAt).toBe('2026-10-21T11:00:00+00:00');
+    expect(leads[1]?.externalId).toBe('tg:test:1');
   });
 
   it('parses Kwork page state', async () => {

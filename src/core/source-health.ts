@@ -31,8 +31,8 @@ const DAY_MS = 86_400_000;
 /** Answers that mean «the site refuses us», not «the site is down». */
 const BLOCKED_ERROR = /HTTP\s+(?:401|403|429|451)\b|captcha|cloudflare|access\s+denied|forbidden|too\s+many\s+requests|FLOOD_WAIT|AUTH_KEY|SESSION_REVOKED/i;
 
-/** Answers that mean the endpoint itself is gone or invalid (404, 410, NXDOMAIN). */
-const DEAD_SOURCE_ERROR = /HTTP\s+(?:404|410)\b|ENOTFOUND|EAI_AGAIN|NXDOMAIN|ERR_INVALID_URL|no\s+longer\s+exists/i;
+/** Answers that mean the endpoint itself is gone or invalid (404, 410, NXDOMAIN), or a channel that stopped posting or has no preview. */
+const DEAD_SOURCE_ERROR = /HTTP\s+(?:404|410)\b|ENOTFOUND|EAI_AGAIN|NXDOMAIN|ERR_INVALID_URL|no\s+longer\s+exists|Telegram channel (?:dead|has no public preview)/i;
 
 export function sourceState(health: Pick<SourceHealth, 'source' | 'lastRun' | 'last24h' | 'failedInRow'>): SourceState {
   if (!health.source.enabled) return 'disabled';
@@ -102,6 +102,8 @@ export function shouldQuarantineSource(
   if (health.source.config?.hygieneExempt === true) return { quarantine: false };
   const failed = health.failedInRow ?? (health.lastRun?.error ? 1 : 0);
   if (failed < BROKEN_AFTER) return { quarantine: false };
+  // The shared proxy is down: every proxied source fails the same way, and none is broken.
+  if (/^Proxy unavailable:/i.test(health.lastRun?.error ?? '')) return { quarantine: false };
 
   const err = health.lastRun?.error ?? '';
   const allFailed24h = health.last24h.runs > 0 && health.last24h.errors === health.last24h.runs && health.last24h.found === 0;

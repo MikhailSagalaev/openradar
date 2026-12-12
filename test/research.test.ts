@@ -439,8 +439,11 @@ describe('model extraction', () => {
     globalThis.fetch = (async () => { called = true; return new Response('{}'); }) as typeof fetch;
     try {
       const summary = await runModelExtraction({ ...runtime, fetchImpl: globalThis.fetch }, { limit: 1 });
-      expect(summary.failed).toBe(1); // the unreachable host, through node:https
+      // The unreachable host, through node:https. The endpoint failed, not the post: it is not
+      // marked failed and is asked again on the next run.
+      expect(summary).toMatchObject({ asked: 1, saved: 0, failed: 0 });
       expect(called).toBe(false);
+      expect((await runtime.store.getLead('n1'))!.metadata?.model).toBeUndefined();
     } finally {
       globalThis.fetch = global;
     }

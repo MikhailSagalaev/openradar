@@ -37,6 +37,8 @@ export interface ExtractProvider {
   concurrency?: number;
   /** Optional outbound proxy for this provider endpoint only (e.g. http://proxy:8080). */
   proxyUrl?: string;
+  /** Marks the GigaChat endpoint the pool keeps as its last resort (set by the code, not the env). */
+  gigachat?: true;
 }
 
 export interface Env {
@@ -247,6 +249,14 @@ export interface RawLead {
   metadata?: Record<string, unknown>;
   raw?: Record<string, unknown>;
   contacts?: Contact[];
+  /**
+   * Where the post sends the reader: buttons, a link preview. Stored with the contacts, but two
+   * posts sharing such a link are not one post: a recruiter's «apply» button sits under every
+   * vacancy they post.
+   */
+  links?: Contact[];
+  /** The vacancy's own address elsewhere (a job board the post points at); a lead already there is the same vacancy. */
+  relatedUrl?: string;
   sourceRef?: SourceRef;
 }
 
@@ -324,6 +334,8 @@ export interface PollContext {
   store?: import('./store.ts').Store;
   /** ATS ghost-job detection enabled (RADAR_ATS_GHOST_CHECK); a source may opt out via config.ghostCheck. */
   ghostCheck?: boolean;
+  /** Set by an adapter that keeps a cursor: called once the returned leads are stored. */
+  commit?: () => Promise<void>;
 }
 
 export interface SourceAdapter {

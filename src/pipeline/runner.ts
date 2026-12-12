@@ -17,6 +17,7 @@ import { proxiedFetch } from '../net/proxy.ts';
 import { ensureMonthlySnapshot, liveReport } from '../research/service.ts';
 import { ensureDailyCounts, openradarIndex } from '../research/index.ts';
 import { ensureFxRates } from '../research/fx.ts';
+import { startMemoryWatch } from '../core/memory.ts';
 import { extractionEnabled, runModelExtraction } from '../research/model.ts';
 import { newExtractProviders, type ExtractProviderPool } from '../research/providers.ts';
 import type { UserTelegramRound } from './user-telegram.ts';
@@ -64,6 +65,8 @@ export class PollRunner {
   private extractProviderPool: ExtractProviderPool | undefined;
   private enrichmentRunning = false;
   private nextEnrichmentAt = 0;
+  /** Extraction rounds in a row that saved nothing: an outage is declared on the third. */
+  private extractFailedRounds = 0;
   private visaSponsorsRunning = false;
   private lastVisaSponsorsAt = 0;
   private lastFxCheckAt = 0;
@@ -115,6 +118,8 @@ export class PollRunner {
     // Delivery, digests and maintenance run on their own loop: a slow poll does not hold them.
     void this.background();
     this.backgroundTimer = setInterval(() => void this.background(), BACKGROUND_INTERVAL_MS);
+    // Heap against its limit and the event-loop lag, in the log and in reach of /health.
+    startMemoryWatch(this.logger, { services: this.deps.services });
   }
 
   private async background(): Promise<void> {
@@ -334,24 +339,39 @@ export class PollRunner {
     const limit = Math.max(1, Math.min(25, Math.round(env.RADAR_EXTRACT_PER_HOUR / BATCHES_PER_HOUR)));
     void runModelExtraction({ store: this.deps.store, env, logger: this.deps.logger.child('extract'), fetchImpl: this.deps.fetchImpl, providers }, { limit })
       .then((summary) => {
-        if (summary.asked) this.logger.info('model extraction finished', { asked: summary.asked, saved: summary.saved, failed: summary.failed, stopped: summary.stopped });
+        if (summary.asked) this.logger.info('model extraction finished', { asked: summary.asked, saved: summary.saved, failed: summary.failed, stopped: summary.stopped, stoppedReason: summary.stoppedReason });
         if (summary.pausedMs) this.lastExtractionAt = Date.now() + summary.pausedMs - EXTRACTION_INTERVAL_MS;
         if (summary.stopped) this.lastExtractionAt = Date.now() + 60 * 60 * 1000 - EXTRACTION_INTERVAL_MS;
         if (this.deps.services) {
+          const name = 'extract';
+          const label = 'LLM (аналитика зарплат)';
+          const park = providers?.lastPark();
           if (summary.stopped) {
-            this.deps.services.record('extract', 'LLM (аналитика зарплат)', 'error', {
-              error: `HTTP ${summary.stopped}`,
+            this.extractFailedRounds = 0;
+            this.deps.services.record(name, label, 'error', {
+              error: `HTTP ${summary.stopped}${summary.stoppedReason ? `: ${summary.stoppedReason}` : ''}`,
               httpStatus: summary.stopped,
             });
           } else if (summary.pausedMs) {
-            this.deps.services.record('extract', 'LLM (аналитика зарплат)', 'degraded', {
+            this.deps.services.record(name, label, 'degraded', {
               error: 'Rate limit / Busy (HTTP 429)',
               httpStatus: 429,
             });
           } else if (summary.asked > 0 && summary.saved > 0) {
-            this.deps.services.record('extract', 'LLM (аналитика зарплат)', 'ok');
+            this.extractFailedRounds = 0;
+            // An endpoint parked while another one answers: extraction works, but the reason is worth seeing.
+            if (providers && providers.parkedCount() > 0 && park) {
+              this.deps.services.record(name, label, 'degraded', {
+                error: `Эндпоинт припаркован: HTTP ${park.status}${park.reason ? ` ${park.reason}` : ''} (${new URL(park.provider.baseUrl).host})`,
+                httpStatus: park.status,
+              });
+            } else {
+              this.deps.services.record(name, label, 'ok');
+            }
           } else if (summary.asked > 0 && summary.failed === summary.asked) {
-            this.deps.services.record('extract', 'LLM (аналитика зарплат)', 'degraded', {
+            // Three rounds in a row without one saved fact are an outage, not a hiccup.
+            this.extractFailedRounds += 1;
+            this.deps.services.record(name, label, this.extractFailedRounds >= 3 ? 'error' : 'degraded', {
               error: 'Запросы к модели завершились ошибкой',
             });
           }

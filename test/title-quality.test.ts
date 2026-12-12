@@ -26,6 +26,20 @@ describe('channel-post titles: hashtag rows are tags, not titles', () => {
     );
   });
 
+  // On production one Telegram title in twenty had lost its first word: «по проверке карточек
+  // товаров», «медиапроектов», «в Южной Корее для иностранных студентов».
+  it('a hashtag glued to a lower-case continuation is the first word of the title', () => {
+    expect(cleanTitle('#Специалист по проверке карточек товаров', 'Приглашаем кандидатов на позицию.')).toBe('Специалист по проверке карточек товаров');
+    expect(cleanTitle('#Удаленка #Дизайнер медиапроектов')).toBe('Дизайнер медиапроектов');
+    expect(cleanTitle('#Senior backend engineer needed')).toBe('Senior backend engineer needed');
+    expect(cleanTitle('#Удалёнка Вакансия: контент-менеджер')).toBe('Вакансия: контент-менеджер');
+  });
+
+  it('a topic tag before a lower-case title is still a tag', () => {
+    expect(cleanTitle('#вакансия удаленный менеджер по продажам')).toBe('удаленный менеджер по продажам');
+    expect(cleanTitle('#ищу #вакансия ищем ассистента')).toBe('ищем ассистента');
+  });
+
   it('skips a pure location or city first line to find the actual title', () => {
     const title = cleanTitle('Санкт-Петербург', 'Санкт-Петербург\nТребуется веб-дизайнер для редизайна сайта');
     expect(title).toBe('Требуется веб-дизайнер для редизайна сайта');
