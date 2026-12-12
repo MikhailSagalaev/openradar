@@ -3193,7 +3193,7 @@ ${jsonForScript({
     }));
     if (agent) countTokenDay(runtime, agent.id);
     const manageUrl = `${publicBaseUrl(c, runtime)}/me#subscriptions`;
-    const resp = await handleMcpRequest(body, {
+    const resp = await handleMcpRequest(body as Parameters<typeof handleMcpRequest>[0], {
       subscriptions: agent
         ? {
             save: async (filters) => {
