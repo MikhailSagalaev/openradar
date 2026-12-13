@@ -1,5 +1,6 @@
 import type { PollContext, RawLead, SourceAdapter, SourceRecord } from '../core/types.ts';
 import { stripHtml } from '../core/text.ts';
+import { ownString } from '../net/body.ts';
 import { fetchText } from './http.ts';
 
 /**
@@ -182,7 +183,8 @@ export const jsonBoardSource: SourceAdapter = {
     for (const [index, item] of queue.entries()) {
       if (index > 0 && delayMs) await sleep(delayMs);
       const id = textOf(valueAt(item, config.id));
-      done.add(id);
+      // Kept for the life of the process: a copy, whatever the list was parsed with.
+      done.add(ownString(id));
       if (done.size > SEEN_MAX) done.delete(done.values().next().value!);
       try {
         const answer = JSON.parse(await fetchText(ctx, fillTemplate(config.detail, item), { Accept: 'application/json' }));

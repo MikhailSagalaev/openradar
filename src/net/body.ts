@@ -54,3 +54,13 @@ export async function readTextLimited(response: ReadableResponse, limit: number 
 export async function readJsonLimited<T = unknown>(response: ReadableResponse, limit: number = MAX_RESPONSE_BYTES): Promise<T> {
   return JSON.parse(await readTextLimited(response, limit)) as T;
 }
+
+/**
+ * A string that stands on its own. A piece cut out of a large body (a regex capture, a
+ * substring) keeps the whole body in memory for as long as the piece lives. The addresses a
+ * sitemap adapter keeps of the pages it has read are such pieces: the set held on to every
+ * sitemap it had been cut from, megabytes each, until the process ran out of heap.
+ */
+export function ownString(value: string): string {
+  return Buffer.from(value, 'utf8').toString('utf8');
+}
