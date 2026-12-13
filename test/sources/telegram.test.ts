@@ -60,6 +60,16 @@ describe('the Telegram preview page', () => {
     const post = parseTelegramPreview(fixture(), base).leads.find((lead) => lead.externalId === 'tg:jobs:101');
     expect(post?.sourceRef).toEqual({ platform: 'telegram', channel: 'jobs', channelTitle: 'Jobs channel', visibility: 'public', messageId: '101' });
   });
+
+  it('reads the posts as t.me serves them: the class of every message is not a mark of a post without text', () => {
+    // Taken from a live page. The release of 0.92.55 took no Telegram lead for an hour and a half.
+    const message = (postId: number, text: string) => `<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message text_not_supported_wrap js-widget_message" data-post="jobs/${postId}"><a class="tgme_widget_message_date"><time datetime="2026-10-21T10:0${postId}:00+00:00">10:0${postId}</time></a><div class="tgme_widget_message_text js-message_text" dir="auto">${text}</div></div></div>`;
+    const page = `<html><body><div class="tgme_channel_history">${message(1, 'Нужен разработчик, бюджет 100 000 ₽')}${message(2, 'The poll is not supported by your version of Telegram Messenger.')}</div></body></html>`;
+    const { leads, newestPostId } = parseTelegramPreview(page, base);
+    expect(ids(leads)).toEqual(['tg:jobs:1']);
+    expect(leads[0]?.url).toBe('https://t.me/jobs/1');
+    expect(newestPostId).toBe(1);
+  });
 });
 
 describe('the Telegram source', () => {
