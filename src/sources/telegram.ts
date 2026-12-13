@@ -28,6 +28,8 @@ const MAX_LINKS = 4;
 
 /** «Channel created», «Channel name was changed»: the channel's log, not a post. */
 const SERVICE_TEXT = /^(?:Channel|Group|Supergroup) (?:created|history cleared|name was changed|photo (?:updated|changed)|description (?:updated|changed)|signed messages (?:enabled|disabled))\b/i;
+/** A poll or a quiz, which the preview cannot show: the page says so in place of the text. */
+const UNSUPPORTED_TEXT = /not supported by (?:your version of )?Telegram|не поддерживается (?:вашей версией )?Telegram/i;
 /** A file the post is attached to: a link to it is not a way to answer. */
 const MEDIA_PATH = /\.(?:jpe?g|png|gif|webp|svg|mp4|mpeg|mov|webm|avi|mp3|ogg|m4a)\b/i;
 /** A button that leads to another community, not to the person to write to. */
@@ -101,13 +103,15 @@ export function parseTelegramPreview(html: string, options: TelegramPreviewOptio
   const posts: Array<{ postId?: number; publishedAt?: string; build: () => RawLead }> = [];
 
   $('.tgme_widget_message_wrap').each((_index, element) => {
+    // text_not_supported_wrap is on every message of the page, not on the ones without text:
+    // skipping by it left not a single post (the release of 0.92.55 took no Telegram lead).
     const message = $(element).find('.tgme_widget_message');
-    if (message.hasClass('service_message') || message.hasClass('text_not_supported_wrap')) return;
+    if (message.hasClass('service_message')) return;
     const textEl = message.find('.tgme_widget_message_text');
     // text() joins blocks with nothing between them: «рублейПредстоит».
     textEl.find('p, div, li, blockquote, pre, h1, h2, h3, h4').after('\n');
     const text = textEl.text().trim();
-    if (!text || SERVICE_TEXT.test(text)) return;
+    if (!text || SERVICE_TEXT.test(text) || UNSUPPORTED_TEXT.test(text)) return;
 
     const postAttr = message.attr('data-post') ?? '';
     const parsed = postAttr.includes('/') ? Number(postAttr.split('/').pop()) : NaN;

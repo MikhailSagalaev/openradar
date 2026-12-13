@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.92.56
+
+- **Telegram preview, a hotfix**: `text_not_supported_wrap` is on every message of a t.me preview page, not only on the ones without text. The adapter of 0.92.55 skipped by it and took no Telegram lead for an hour and a half. The test fixture repeated the same wrong guess and now repeats the live markup. A poll takes the posts of the last three days, so nothing published while it was broken is lost.
+
 ## 0.92.55
 
 - **Telegram public preview: cursor, buttons, link previews**: the adapter reads the page newest-first and remembers the newest post per source (`config.lastPostId`), so a poll takes only what is new instead of re-reading the same twenty posts (99.8% of the posts fetched on production were repeats). Inline buttons and link previews are kept as contacts (`links`), and the original vacancy page behind a channel post is `relatedUrl`: the repost is merged into the original as another sighting. Posts older than three days are skipped, service messages are dropped, and a channel whose newest post is 90 days old or more fails with `Telegram channel dead` and is switched off by the usual health rules. A channel without the web preview, a private account or a name that does not exist answers `200` with not a post on the page: it now fails with `Telegram channel has no public preview` and is switched off the same way, instead of being polled at zero forever.
