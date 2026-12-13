@@ -3,6 +3,13 @@ import { PROXY_DOWN_MS, ProxyUnavailableError, fetchTextViaProxy, resetProxyHeal
 import { BROKEN_AFTER, shouldQuarantineSource } from '../src/core/source-health.ts';
 import type { SourceHealth, SourceRecord } from '../src/core/types.ts';
 
+const loop = vi.hoisted(() => ({ frozen: false }));
+// Before it blames the proxy, the breaker asks whether the loop itself stood still; the test answers.
+vi.mock('../src/core/memory.ts', async (load) => ({
+  ...await load<typeof import('../src/core/memory.ts')>(),
+  frozeJustNow: () => loop.frozen,
+}));
+
 /**
  * Every Telegram source is read through one proxy, and t.me is blocked without it. When the
  * proxy went down (30.11–04.12) each of 165 polls waited out its own timeout one after another,
@@ -112,6 +119,21 @@ describe('a fetch through the proxy', () => {
     await expect(fetchTextViaProxy('https://t.me/s/jobs', options, fetchImpl)).rejects.toThrow('fetch failed');
     await expect(fetchTextViaProxy('https://t.me/s/jobs', options, fetchImpl)).resolves.toBe('fine');
     await expect(fetchTextViaProxy('https://t.me/s/jobs', options, fetchImpl)).resolves.toBe('fine');
+  });
+
+  it('does not blame the proxy for requests that timed out while the loop stood still', async () => {
+    // Every freeze of the loop timed out all that was in flight at once, the breaker read it as a
+    // dead proxy, and the decisions of the next two minutes failed on the spot.
+    const timedOut = (async () => {
+      throw Object.assign(new Error('This operation was aborted due to timeout'), { name: 'TimeoutError' });
+    }) as unknown as typeof fetch;
+    loop.frozen = true;
+    for (let i = 0; i < 4; i++) await expect(fetchTextViaProxy('https://t.me/s/jobs', options, timedOut)).rejects.toThrow('aborted');
+    loop.frozen = false;
+    // Not one of them counted: the proxy is still tried, and two of its own failures open the breaker.
+    await expect(fetchTextViaProxy('https://t.me/s/jobs', options, timedOut)).rejects.toThrow('aborted');
+    await expect(fetchTextViaProxy('https://t.me/s/jobs', options, timedOut)).rejects.toThrow('aborted');
+    await expect(fetchTextViaProxy('https://t.me/s/jobs', options, timedOut)).rejects.toBeInstanceOf(ProxyUnavailableError);
   });
 
   it('round-robin skips the proxy whose circuit is open', async () => {

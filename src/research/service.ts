@@ -6,6 +6,7 @@ import type { Store } from '../core/store.ts';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import { setImmediate as turnOfTheLoop } from 'node:timers/promises';
 import { deriveRecord, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { writeGzipJson } from './snapshot-file.ts';
 import { ratesOf } from './fx.ts';
@@ -14,6 +15,8 @@ import { loadValidation } from './validation.ts';
 
 /** Posts are read and derived a page at a time, so only one page of full texts is in memory. */
 const PAGE = 2_000;
+/** How many posts are derived before the thread is given up: about half a second of work. */
+const DERIVE_CHUNK = 250;
 const MAX_LEADS = 500_000;
 const LIVE_DAYS = 30;
 const CACHE_MS = 15 * 60_000;
@@ -27,7 +30,12 @@ export async function researchRecords(store: Store, from: string, to: string, op
   let afterId: string | undefined;
   while (records.length < MAX_LEADS) {
     const page = await store.listLeadsForResearch({ from, to, limit: pageSize, afterId });
-    for (const lead of page) records.push(deriveRecord(lead, derive));
+    // A page takes seconds to derive, and behind it everything waits: the site, the polls, the
+    // model calls. The turn is given up on the way, a fraction of a page at a time.
+    for (const [index, lead] of page.entries()) {
+      records.push(deriveRecord(lead, derive));
+      if ((index + 1) % DERIVE_CHUNK === 0) await turnOfTheLoop();
+    }
     if (page.length < pageSize) break;
     afterId = page.at(-1)!.id;
   }

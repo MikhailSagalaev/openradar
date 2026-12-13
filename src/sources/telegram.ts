@@ -86,14 +86,15 @@ export interface TelegramPreviewOptions {
 
 export interface TelegramPreview {
   leads: RawLead[];
-  /** The newest post of the page, whatever the filters kept. */
+  /** The newest post of the page, whatever the filters kept; behind a lagging cursor, of the posts returned. */
   newestPostId?: number;
+  /** The date of the page's last post, with a text or without one. */
   newestPublishedAt?: string;
 }
 
 /**
  * The posts of a t.me/s/ preview page. The page lists the channel's last twenty posts from the
- * oldest to the newest, so it is read from the end: a limit keeps the newest, not the oldest.
+ * oldest to the newest, so the newest come first: a limit keeps the newest, not the oldest.
  */
 export function parseTelegramPreview(html: string, options: TelegramPreviewOptions): TelegramPreview {
   // As text, before parsing: a replaced node can be lost next to inline tags.
@@ -101,12 +102,18 @@ export function parseTelegramPreview(html: string, options: TelegramPreviewOptio
   const channelTitle = $('.tgme_channel_info_header_title').text().trim() || options.channel;
   const channel = options.channel;
   const posts: Array<{ postId?: number; publishedAt?: string; build: () => RawLead }> = [];
+  // The date of the page's last post, a photo without a caption included.
+  let newestPublishedAt: string | undefined;
 
   $('.tgme_widget_message_wrap').each((_index, element) => {
     // text_not_supported_wrap is on every message of the page, not on the ones without text:
     // skipping by it left not a single post (the release of 0.92.55 took no Telegram lead).
     const message = $(element).find('.tgme_widget_message');
     if (message.hasClass('service_message')) return;
+    // A video post carries a second <time> for the length of the video, and it comes first:
+    // read without the attribute, 13 of the 20 posts of a live channel had no date at all.
+    const publishedAt = $(element).find('time[datetime]').first().attr('datetime') ?? undefined;
+    if (publishedAt) newestPublishedAt = publishedAt;
     const textEl = message.find('.tgme_widget_message_text');
     // text() joins blocks with nothing between them: «рублейПредстоит».
     textEl.find('p, div, li, blockquote, pre, h1, h2, h3, h4').after('\n');
@@ -116,7 +123,6 @@ export function parseTelegramPreview(html: string, options: TelegramPreviewOptio
     const postAttr = message.attr('data-post') ?? '';
     const parsed = postAttr.includes('/') ? Number(postAttr.split('/').pop()) : NaN;
     const postId = Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
-    const publishedAt = $(element).find('time').attr('datetime') ?? undefined;
 
     posts.push({
       postId,
@@ -160,17 +166,26 @@ export function parseTelegramPreview(html: string, options: TelegramPreviewOptio
   });
 
   const preview: TelegramPreview = { leads: [] };
+  const after = options.afterPostId ?? 0;
   const last = posts.at(-1);
-  if (last) {
-    preview.newestPostId = last.postId;
-    preview.newestPublishedAt = last.publishedAt;
+  preview.newestPostId = last?.postId;
+  preview.newestPublishedAt = newestPublishedAt;
+  const fresh = posts.filter((post) => {
+    if (post.postId !== undefined && post.postId <= after) return false;
+    return !(post.publishedAt && options.notBefore && Date.parse(post.publishedAt) < options.notBefore.getTime());
+  });
+  // More new posts than the limit keeps, behind a cursor: the oldest go first and the cursor
+  // stops at what was returned, so the rest are still ahead of the next poll. The newest with
+  // the cursor at the page's end lost the posts between them for good.
+  const catchingUp = fresh.length > options.limit && after > 0;
+  const kept = catchingUp ? fresh.slice(0, options.limit) : fresh.slice(-options.limit);
+  if (catchingUp) {
+    preview.newestPostId = kept.reduce<number | undefined>(
+      (newest, post) => (post.postId !== undefined && (newest === undefined || post.postId > newest) ? post.postId : newest),
+      undefined,
+    ) ?? preview.newestPostId;
   }
-  for (let i = posts.length - 1; i >= 0 && preview.leads.length < options.limit; i--) {
-    const post = posts[i]!;
-    if (post.postId !== undefined && post.postId <= (options.afterPostId ?? 0)) continue;
-    if (post.publishedAt && options.notBefore && Date.parse(post.publishedAt) < options.notBefore.getTime()) continue;
-    preview.leads.push(post.build());
-  }
+  preview.leads = kept.reverse().map((post) => post.build());
   return preview;
 }
 
@@ -183,7 +198,8 @@ export function noPublicPreview(html: string): string | undefined {
   if (html.includes('tgme_channel_history')) return undefined;
   const page = /<title>Telegram:\s*(View|Contact)\s*@([^<]+)<\/title>/i.exec(html);
   if (!page) return undefined;
-  const what = page[1]!.toLowerCase() === 'view' ? 'a channel without the web preview' : 'private or does not exist';
+  // «Contact @name» is also what a public group with the preview switched off answers with.
+  const what = page[1]!.toLowerCase() === 'view' ? 'a channel without the web preview' : 'private, missing, or without the web preview';
   return `Telegram channel has no public preview: @${page[2]!.trim()} is ${what}`;
 }
 

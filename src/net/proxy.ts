@@ -8,6 +8,7 @@
 
 import { fetch as undiciFetch, ProxyAgent } from 'undici';
 import { readTextLimited } from './body.ts';
+import { frozeJustNow } from '../core/memory.ts';
 import { assertSafeUrl } from '../core/ssrf.ts';
 
 const agentCache = new Map<string, ProxyAgent>();
@@ -86,7 +87,9 @@ function track<T>(request: Promise<T>, proxyUrl: string): Promise<T> {
     (error: unknown) => {
       const err = (error ?? {}) as { name?: string; code?: string; message?: string; cause?: { code?: string; message?: string } };
       const text = `${err.name ?? ''} ${err.code ?? ''} ${err.message ?? ''} ${err.cause?.code ?? ''} ${err.cause?.message ?? ''}`;
-      if (PROXY_FAILURE.test(text)) noteFailure(proxyUrl);
+      // A request that timed out because the process itself stood still is no word on the proxy:
+      // each freeze of the loop opened the breaker, and the next two minutes of decisions failed.
+      if (PROXY_FAILURE.test(text) && !frozeJustNow()) noteFailure(proxyUrl);
       throw error;
     },
   );

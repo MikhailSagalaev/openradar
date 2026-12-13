@@ -271,6 +271,9 @@ export const PROBATION_MAX_MS = 24 * 60 * 60_000;
 /** Tried per tick, so an outage that switched off eighty sources does not wake them all at once. */
 export const PROBATIONS_PER_TICK = 4;
 
+/** The reasons the hygiene check switches a source off for: only they are retried. */
+const CHECK_REASON = /^(?:dead_endpoint:|chronic_failure_24h \()/;
+
 /**
  * When a source switched off by the hygiene check is due for a trial poll, or undefined. Only
  * the check's own reasons are retried: a source a person switched off, or one parked by a
@@ -281,7 +284,7 @@ export const PROBATIONS_PER_TICK = 4;
  */
 export function probationDueAt(config: Record<string, unknown>): number | undefined {
   const reason = typeof config.autoDisableReason === 'string' ? config.autoDisableReason : '';
-  if (!/^(?:dead_endpoint:|chronic_failure_24h \()/.test(reason)) return undefined;
+  if (!CHECK_REASON.test(reason)) return undefined;
   const disabledAt = Date.parse(typeof config.autoDisabledAt === 'string' ? config.autoDisabledAt : '');
   if (!Number.isFinite(disabledAt)) return undefined;
   const checkedAt = Date.parse(typeof config.autoDisableCheckedAt === 'string' ? config.autoDisableCheckedAt : '');
@@ -297,17 +300,22 @@ function dueForProbation(config: Record<string, unknown>, now: number): boolean 
 /** A trial poll that answers brings the source back; one that fails moves the next trial further away. */
 async function settleProbation(source: SourceRecord, result: PollSummary, deps: PollDeps): Promise<void> {
   const now = new Date().toISOString();
+  // Read again: the poll took its time, and the config may have changed since it began. What
+  // is written is the source as it is now, not as the poll found it.
+  const fresh = (await deps.store.getSource(source.id).catch(() => undefined)) ?? source;
   if (result.error) {
-    const checks = typeof source.config.autoDisableChecks === 'number' ? source.config.autoDisableChecks : 0;
+    const checks = typeof fresh.config.autoDisableChecks === 'number' ? fresh.config.autoDisableChecks : 0;
     await deps.store.updateSource(source.id, {
-      config: { ...source.config, autoDisableCheckedAt: now, autoDisableChecks: checks + 1 },
+      config: { ...fresh.config, autoDisableCheckedAt: now, autoDisableChecks: checks + 1 },
     }).catch(() => {});
     return;
   }
+  // Switched off by a person meanwhile: the toggle leaves no reason of the check's, and wins.
+  if (!CHECK_REASON.test(typeof fresh.config.autoDisableReason === 'string' ? fresh.config.autoDisableReason : '')) return;
   // Named with undefined, so both stores remove the keys: the reason to stay off is gone.
   await deps.store.updateSource(source.id, {
     enabled: true,
-    config: { ...source.config, autoDisableReason: undefined, autoDisabledAt: undefined, autoDisableCheckedAt: undefined, autoDisableChecks: undefined, revivedAt: now },
-  });
-  deps.logger.info('source revived by a trial poll', { sourceId: source.id, title: source.title, wasOffSince: source.config.autoDisabledAt });
+    config: { ...fresh.config, autoDisableReason: undefined, autoDisabledAt: undefined, autoDisableCheckedAt: undefined, autoDisableChecks: undefined, revivedAt: now },
+  }).catch(() => {});
+  deps.logger.info('source revived by a trial poll', { sourceId: source.id, title: fresh.title, wasOffSince: fresh.config.autoDisabledAt });
 }

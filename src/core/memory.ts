@@ -41,6 +41,44 @@ export function eventLoopLag(): { p50Ms: number; p99Ms: number; maxMs: number } 
   };
 }
 
+/**
+ * The event loop standing still for seconds: everything in flight times out the moment the
+ * loop runs again, and that is no word about the far end. The proxy's circuit breaker asks
+ * before it counts a failure.
+ */
+export const FREEZE_MS = 2000;
+/** A failure this close after a freeze was the freeze's doing, not the network's. */
+export const FREEZE_GRACE_MS = 30_000;
+
+export function createFreezeWatch(options: { freezeMs?: number; graceMs?: number; now?: () => number } = {}) {
+  const freezeMs = options.freezeMs ?? FREEZE_MS;
+  const graceMs = options.graceMs ?? FREEZE_GRACE_MS;
+  const now = options.now ?? Date.now;
+  let lastTick = 0;
+  let freezeEndedAt = 0;
+  return {
+    /** On a timer: notes a standstill since the call before it. */
+    tick(): void {
+      const at = now();
+      if (lastTick && at - lastTick >= freezeMs) freezeEndedAt = at;
+      lastTick = at;
+    },
+    /** Whether the loop stood still shortly before `at`. */
+    frozeJustBefore(at: number = now()): boolean {
+      return at - freezeEndedAt < graceMs;
+    },
+  };
+}
+
+const freezeWatch = createFreezeWatch();
+// Twice a second, so that the first turn of the loop after a standstill sees it.
+setInterval(() => freezeWatch.tick(), 500).unref?.();
+
+/** True when the event loop stood still within the last half minute. */
+export function frozeJustNow(at?: number): boolean {
+  return freezeWatch.frozeJustBefore(at);
+}
+
 export const MEMORY_LOG_INTERVAL_MS = 10 * 60_000;
 /** Above this share of the heap limit the operator hears about it, once per cooldown. */
 export const HEAP_WARN_PRESSURE = 0.85;

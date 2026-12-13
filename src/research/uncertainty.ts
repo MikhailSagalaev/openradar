@@ -17,15 +17,6 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-function median(values: number[]): number {
-  if (!values.length) return NaN;
-  const sorted = [...values].sort((a, b) => a - b);
-  const pos = (sorted.length - 1) / 2;
-  const lo = Math.floor(pos);
-  const hi = Math.ceil(pos);
-  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
-}
-
 function percentile(sorted: number[], q: number): number {
   if (!sorted.length) return NaN;
   const pos = (sorted.length - 1) * q;
@@ -34,10 +25,52 @@ function percentile(sorted: number[], q: number): number {
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
 }
 
-function sample(values: number[], rng: () => number): number[] {
-  const out = new Array<number>(values.length);
-  for (let i = 0; i < values.length; i++) out[i] = values[Math.floor(rng() * values.length)]!;
-  return out;
+/** The value between the two middle places of a list, as the median of an even list is. */
+function middle(size: number, value: (k: number) => number): number {
+  const pos = (size - 1) / 2;
+  const lo = value(Math.floor(pos));
+  const hi = value(Math.ceil(pos));
+  return lo + (hi - lo) * (pos - Math.floor(pos));
+}
+
+/**
+ * A list ready to be resampled many times. Its entries are drawn where they are, so every
+ * draw is the draw a listed resample would make, and counted where their values belong, so
+ * the median needs no sort of its own. A sort per draw took seconds of every report build.
+ */
+interface Sample {
+  values: number[];
+  /** The entries of the list in order of their value. */
+  order: Int32Array;
+  /** Where each entry of the list stands among them. */
+  rank: Int32Array;
+}
+
+function toSample(values: number[]): Sample {
+  const indices = Array.from({ length: values.length }, (_, i) => i).sort((x, y) => values[x]! - values[y]!);
+  const order = Int32Array.from(indices);
+  const rank = new Int32Array(values.length);
+  for (let place = 0; place < order.length; place++) rank[order[place]!] = place;
+  return { values, order, rank };
+}
+
+function medianOf(sample: Sample): number {
+  return sample.values.length ? middle(sample.values.length, (k) => sample.values[sample.order[k]!]!) : NaN;
+}
+
+/** The median of one resample of the list with replacement. */
+function resampleMedian(sample: Sample, rng: () => number): number {
+  const size = sample.values.length;
+  const counts = new Int32Array(size);
+  for (let i = 0; i < size; i++) counts[sample.rank[Math.floor(rng() * size)]!]!++;
+  return middle(size, (k) => {
+    let seen = 0;
+    for (let place = 0; place < size; place++) {
+      seen += counts[place]!;
+      if (seen > k) return sample.values[sample.order[place]!]!;
+    }
+    return sample.values[sample.order[size - 1]!]!;
+  });
 }
 
 export interface StratifiedCell {
@@ -60,15 +93,17 @@ export interface StratifiedGap {
  * side are ignored both in the point estimate and in every bootstrap draw.
  */
 export function stratifiedGap(cells: StratifiedCell[], minWeight = 30, draws = 200, seed = 0x72616461): StratifiedGap | undefined {
-  const usable = cells.filter((c) => c.yes.length >= 3 && c.no.length >= 3);
-  const estimate = (list: StratifiedCell[]): { pct: number; n: number } | undefined => {
+  const usable = cells
+    .filter((c) => c.yes.length >= 3 && c.no.length >= 3)
+    .map((c) => ({ yes: toSample(c.yes), no: toSample(c.no) }));
+  const estimate = (list: Array<{ yes: Sample; no: Sample }>): { pct: number; n: number } | undefined => {
     let weight = 0;
     let sum = 0;
     for (const c of list) {
-      const a = median(c.yes);
-      const b = median(c.no);
+      const a = medianOf(c.yes);
+      const b = medianOf(c.no);
       if (!Number.isFinite(a) || !Number.isFinite(b) || b <= 0) continue;
-      const w = Math.min(c.yes.length, c.no.length);
+      const w = Math.min(c.yes.values.length, c.no.values.length);
       weight += w;
       sum += w * Math.log(a / b);
     }
@@ -78,9 +113,25 @@ export function stratifiedGap(cells: StratifiedCell[], minWeight = 30, draws = 2
   if (!base) return undefined;
   const rng = mulberry32(seed);
   const boot: number[] = [];
+  // Each draw is a cell's sides in turn, as a resample of lists would draw them, kept as its two medians and its weight.
+  const estimatePoints = (list: Array<{ yes: number; no: number; n: number }>): { pct: number; n: number } | undefined => {
+    let weight = 0;
+    let sum = 0;
+    for (const c of list) {
+      if (!Number.isFinite(c.yes) || !Number.isFinite(c.no) || c.no <= 0) continue;
+      const w = c.n;
+      weight += w;
+      sum += w * Math.log(c.yes / c.no);
+    }
+    return weight >= minWeight ? { pct: (Math.exp(sum / weight) - 1) * 100, n: weight } : undefined;
+  };
   for (let d = 0; d < draws; d++) {
-    const resampled = usable.map((c) => ({ yes: sample(c.yes, rng), no: sample(c.no, rng) }));
-    const value = estimate(resampled);
+    const resampled = usable.map((c) => {
+      const yes = resampleMedian(c.yes, rng);
+      const no = resampleMedian(c.no, rng);
+      return { yes, no, n: Math.min(c.yes.values.length, c.no.values.length) };
+    });
+    const value = estimatePoints(resampled);
     if (value) boot.push(value.pct);
   }
   boot.sort((a, b) => a - b);
@@ -101,13 +152,15 @@ export interface RatioInterval {
 
 /** Median ratio of two samples with a deterministic percentile interval. */
 export function bootstrapMedianRatio(a: number[], b: number[], draws = 200, seed = 0x70707070): RatioInterval | undefined {
-  const ma = median(a);
-  const mb = median(b);
+  const first = toSample(a);
+  const second = toSample(b);
+  const ma = medianOf(first);
+  const mb = medianOf(second);
   if (!Number.isFinite(ma) || !Number.isFinite(mb) || mb <= 0) return undefined;
   const rng = mulberry32(seed);
   const boot: number[] = [];
   for (let d = 0; d < draws; d++) {
-    const ratio = median(sample(a, rng)) / median(sample(b, rng));
+    const ratio = resampleMedian(first, rng) / resampleMedian(second, rng);
     if (Number.isFinite(ratio)) boot.push(ratio);
   }
   boot.sort((x, y) => x - y);
