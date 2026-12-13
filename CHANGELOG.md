@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.92.57
+
+- **Read addresses no longer keep their whole sitemap in memory**: a piece cut out of a large response (a regex capture, a substring) is a view into it, and keeps all of it alive for as long as the piece lives. The sitemap adapter keeps the addresses of the pages it has read in a set for the life of the process, and a poll that found a new page left one more sitemap in the heap with them: 5.7 MB for a large career site, eight minutes after a start. The set holds copies now (`ownString` from `src/net/body.ts`), and so does the set of read ids of the JSON board adapter.
+
 ## 0.92.56
 
 - **Telegram preview, a hotfix**: `text_not_supported_wrap` is on every message of a t.me preview page, not only on the ones without text. The adapter of 0.92.55 skipped by it and took no Telegram lead for an hour and a half. The test fixture repeated the same wrong guess and now repeats the live markup. A poll takes the posts of the last three days, so nothing published while it was broken is lost.

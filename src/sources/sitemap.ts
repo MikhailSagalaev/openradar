@@ -1,6 +1,7 @@
 import type { PollContext, RawLead, SourceAdapter, SourceRecord } from '../core/types.ts';
 import { asText, companyOf, extractPageFacts, isType, jsonLdObjects, salaryOf } from '../research/facts.ts';
 import { normalizeWhitespace, stripHtml } from '../core/text.ts';
+import { ownString } from '../net/body.ts';
 import { fetchText } from './http.ts';
 
 /**
@@ -193,7 +194,8 @@ export const sitemapSource: SourceAdapter = {
     const leads: RawLead[] = [];
     for (const [i, page] of queue.entries()) {
       if (i > 0 && delayMs) await sleep(delayMs);
-      done.add(page.url);
+      // Kept for the life of the process: a copy, or the set holds the sitemap itself.
+      done.add(ownString(page.url));
       // Old pages fall out of the newest-first queue anyway: keep the set from growing forever.
       if (done.size > SEEN_MAX) done.delete(done.values().next().value!);
       try {
