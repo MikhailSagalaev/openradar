@@ -178,13 +178,13 @@ export const jsonBoardSource: SourceAdapter = {
     seen.set(source.id, done);
     const perPoll = Math.max(1, Math.min(Number(config.perPoll ?? 15), 50));
     const delayMs = Math.max(0, Number(config.delayMs ?? 500));
-    const queue = unique.filter((item) => !done.has(textOf(valueAt(item, config.id)))).slice(0, perPoll);
+    const queue = unique.filter((item) => !done.has(ownString(textOf(valueAt(item, config.id))))).slice(0, perPoll);
     const leads: RawLead[] = [];
     for (const [index, item] of queue.entries()) {
       if (index > 0 && delayMs) await sleep(delayMs);
-      const id = textOf(valueAt(item, config.id));
+      const id = ownString(textOf(valueAt(item, config.id)));
       // Kept for the life of the process: a copy, whatever the list was parsed with.
-      done.add(ownString(id));
+      done.add(id);
       if (done.size > SEEN_MAX) done.delete(done.values().next().value!);
       try {
         const answer = JSON.parse(await fetchText(ctx, fillTemplate(config.detail, item), { Accept: 'application/json' }));

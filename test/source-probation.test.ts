@@ -82,6 +82,36 @@ describe('trial polls in the poll loop', () => {
     expect(summaries.find((s) => s.sourceId === source.id)?.inserted).toBe(1);
   });
 
+  it('keeps a config changed while the trial poll ran', async () => {
+    let deps!: PollDeps;
+    let source!: SourceRecord;
+    deps = depsWith(async () => {
+      // The feed is edited while its trial poll is in flight.
+      await deps.store.updateSource(source.id, { config: { ...(await deps.store.getSource(source.id))!.config, intervalSec: 900 } });
+      return [];
+    });
+    source = await switchedOff(deps);
+    await pollAll(deps);
+    const stored = (await deps.store.getSource(source.id))!;
+    expect(stored.enabled).toBe(true);
+    expect(stored.config.intervalSec).toBe(900);
+    expect(stored.config.autoDisableReason).toBeUndefined();
+  });
+
+  it('does not switch back on a source a person switched off during its trial poll', async () => {
+    let deps!: PollDeps;
+    let source!: SourceRecord;
+    deps = depsWith(async () => {
+      // What the toggle writes: off, and no reason of the check's left.
+      const { config } = (await deps.store.getSource(source.id))!;
+      await deps.store.updateSource(source.id, { enabled: false, config: { ...config, autoDisableReason: undefined, autoDisabledAt: undefined, autoDisableCheckedAt: undefined, autoDisableChecks: undefined } });
+      return [];
+    });
+    source = await switchedOff(deps);
+    await pollAll(deps);
+    expect((await deps.store.getSource(source.id))!.enabled).toBe(false);
+  });
+
   it('tries a few per tick, not a whole outage at once', async () => {
     let polls = 0;
     const deps = depsWith(async () => {
@@ -120,5 +150,13 @@ describe('a source config patch', () => {
     const stored = (await store.getSource(source.id))!;
     expect(stored.config.lastPostId).toBeUndefined();
     expect(stored.config.url).toBe('https://example.com/rss');
+  });
+
+  it('merges a config that names a part and keeps the rest, on either store', async () => {
+    // The admin API sends the part that changed: the Telegram cursor is not one of them.
+    const { store } = makeTestRuntime();
+    const source = await store.createSource({ kind: 'telegram', title: 'Channel', config: { channel: 'jobs', lastPostId: 7 } });
+    await store.updateSource(source.id, { config: { intervalSec: 600 } });
+    expect((await store.getSource(source.id))!.config).toEqual({ channel: 'jobs', lastPostId: 7, intervalSec: 600 });
   });
 });

@@ -70,6 +70,23 @@ describe('the Telegram preview page', () => {
     expect(leads[0]?.url).toBe('https://t.me/jobs/1');
     expect(newestPostId).toBe(1);
   });
+
+  it('reads the date of a video post, whose first time is the length of the video', () => {
+    // Taken from a live page: 13 of the 20 posts of a channel are such, and came without a date.
+    const page = `<html><body><div class="tgme_channel_history"><div class="tgme_widget_message_wrap"><div class="tgme_widget_message text_not_supported_wrap js-widget_message" data-post="jobs/201"><div class="tgme_widget_message_video_player js-message_video_player"><time class="message_video_duration js-message_video_duration">1:02</time></div><div class="tgme_widget_message_text js-message_text" dir="auto">Ищем дизайнера, бюджет 80 000 ₽</div><a class="tgme_widget_message_date"><time datetime="2026-10-21T10:00:00+00:00">10:00</time></a></div></div></div></body></html>`;
+    const [lead] = parseTelegramPreview(page, base).leads;
+    expect(lead?.publishedAt).toBe('2026-10-21T10:00:00+00:00');
+  });
+
+  it('behind a cursor a limit keeps the oldest and leaves the cursor where it stopped', () => {
+    const first = parseTelegramPreview(fixture(), { ...base, limit: 2, afterPostId: 100 });
+    expect(ids(first.leads)).toEqual(['tg:jobs:102', 'tg:jobs:101']);
+    expect(first.newestPostId).toBe(102);
+    // The next poll starts there: nothing between the cursor and the page's end is lost.
+    const second = parseTelegramPreview(fixture(), { ...base, limit: 2, afterPostId: 102 });
+    expect(ids(second.leads)).toEqual(['tg:jobs:104', 'tg:jobs:103']);
+    expect(second.newestPostId).toBe(105);
+  });
 });
 
 describe('the Telegram source', () => {
@@ -106,12 +123,25 @@ describe('the Telegram source', () => {
     await expect(telegramSource.poll!(source(), pollContext(old))).rejects.toThrow(/Telegram channel dead: last post \d+ days ago/);
   });
 
+  it('a channel that posts photos without a caption is alive', async () => {
+    // Its last post with a text is three months old, its last post is a photo of today.
+    const old = fixture().replaceAll('2026-10-21T', '2026-06-21T').replaceAll('2026-10-05T11:00:00+00:00', '2026-06-20T11:00:00+00:00');
+    await expect(telegramSource.poll!(source(), pollContext(old))).rejects.toThrow(/Telegram channel dead/);
+    const photo = '<div class="tgme_widget_message_wrap"><div class="tgme_widget_message text_not_supported_wrap js-widget_message" data-post="jobs/106"><a class="tgme_widget_message_date"><time datetime="2026-10-21T11:30:00+00:00">11:30</time></a></div></div>';
+    const page = old.replace('</body>', `${photo}</body>`);
+    const { newestPublishedAt, leads } = parseTelegramPreview(page, base);
+    expect(newestPublishedAt).toBe('2026-10-21T11:30:00+00:00');
+    // The texts are older than three days, the photo is not a lead.
+    expect(leads).toHaveLength(0);
+    await expect(telegramSource.poll!(source(), pollContext(page))).resolves.toHaveLength(0);
+  });
+
   it('fails a channel without a public preview instead of returning nothing', async () => {
     // What t.me answers for a channel with the preview switched off, a private account and a
     // name that does not exist: 200, and not a post on the page.
     const page = (kind: string, name: string) => `<!DOCTYPE html><html><head><title>Telegram: ${kind} @${name}</title></head><body><div class="tgme_page_wrap"></div></body></html>`;
     const errors: string[] = [];
-    for (const [kind, name, what] of [['View', 'yandexcareers', 'a channel without the web preview'], ['Contact', 'freeIT_job', 'private or does not exist']]) {
+    for (const [kind, name, what] of [['View', 'yandexcareers', 'a channel without the web preview'], ['Contact', 'freeIT_job', 'private, missing, or without the web preview']]) {
       await telegramSource.poll!(source({ channel: name }), pollContext(page(kind!, name!))).catch((error: Error) => errors.push(error.message));
       expect(errors.at(-1)).toBe(`Telegram channel has no public preview: @${name} is ${what}`);
     }

@@ -1322,6 +1322,48 @@ function computeEconometricSlice(records: ResearchRecord[]): EconometricSlice {
   };
 }
 
+/**
+ * Logistic regression by gradient descent over feature patterns. Posts that share their
+ * features share their prediction, so the gradient is the same summed over each pattern,
+ * with its number of posts and of paid ones, as over every post. Summed over every post,
+ * three hundred passes over a dense row each held the thread for sixteen seconds.
+ */
+export function fitLogisticPatterns(
+  patterns: ReadonlyArray<{ active: readonly number[]; n: number; paid: number }>,
+  features: number,
+  rows: number,
+): Float64Array {
+  // The features of every pattern end to end, with where each one starts: loops over typed
+  // arrays in order, nothing allocated or called per pattern.
+  const starts = new Int32Array(patterns.length + 1);
+  for (let g = 0; g < patterns.length; g++) starts[g + 1] = starts[g]! + patterns[g]!.active.length;
+  const cols = new Int32Array(starts[patterns.length]!);
+  const sizeOf = new Float64Array(patterns.length);
+  const paidOf = new Float64Array(patterns.length);
+  for (let g = 0; g < patterns.length; g++) {
+    const { active, n, paid } = patterns[g]!;
+    for (let k = 0; k < active.length; k++) cols[starts[g]! + k] = active[k]!;
+    sizeOf[g] = n;
+    paidOf[g] = paid;
+  }
+  const weights = new Float64Array(features);
+  const grad = new Float64Array(features);
+  const rate = 0.25;
+  for (let iter = 0; iter < 300; iter++) {
+    grad.fill(0);
+    for (let g = 0; g < patterns.length; g++) {
+      const from = starts[g]!;
+      const to = starts[g + 1]!;
+      let z = 0;
+      for (let k = from; k < to; k++) z += weights[cols[k]!]!;
+      const error = sizeOf[g]! * (1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))))) - paidOf[g]!;
+      for (let k = from; k < to; k++) grad[cols[k]!]! += error;
+    }
+    for (let j = 0; j < features; j++) weights[j]! -= rate * (grad[j]! / rows + 0.01 * weights[j]!);
+  }
+  return weights;
+}
+
 /** Logistic disclosure model over grade, role, platform, geography and remote status. */
 function disclosurePropensity(jobs: ResearchRecord[], paid: (r: ResearchRecord) => boolean): { score: (r: ResearchRecord) => number; features: string[] } | undefined {
   const fields: Array<[string, (r: ResearchRecord) => string]> = [
@@ -1333,45 +1375,46 @@ function disclosurePropensity(jobs: ResearchRecord[], paid: (r: ResearchRecord) 
   ];
   const counts = new Map<string, number>();
   for (const r of jobs) {
-    for (const [name, value] of fields) counts.set(`${name}=${value(r)}`, (counts.get(`${name}=${value(r)}`) ?? 0) + 1);
+    for (const [name, value] of fields) {
+      const key = `${name}=${value(r)}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
   }
   const features = ['intercept', ...[...counts.entries()].filter(([, n]) => n >= 5).map(([key]) => key).sort()];
   if (features.length < 4 || jobs.length < 30) return undefined;
   const index = new Map(features.map((key, i) => [key, i]));
-  const X = jobs.map((r) => {
-    const row = new Array<number>(features.length).fill(0);
-    row[0] = 1;
+  /** The places of the features a post has, the least among the kept ones. */
+  const activeOf = (r: ResearchRecord): number[] => {
+    const active = [0];
     for (const [name, value] of fields) {
-      const key = `${name}=${value(r)}`;
-      const i = index.get(key);
-      if (i !== undefined) row[i] = 1;
+      const i = index.get(`${name}=${value(r)}`);
+      if (i !== undefined) active.push(i);
     }
-    return row;
-  });
-  const y: number[] = jobs.map((r) => (paid(r) ? 1 : 0));
-  if (y.reduce((a, b) => a + b, 0) < MIN_MEDIAN || y.reduce((a, b) => a + b, 0) >= jobs.length) return undefined;
-  const weights = new Array<number>(features.length).fill(0);
-  const sigmoid = (z: number): number => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
-  const rate = 0.25;
-  for (let iter = 0; iter < 300; iter++) {
-    const grad = new Array<number>(features.length).fill(0);
-    for (let i = 0; i < X.length; i++) {
-      const p = sigmoid(X[i]!.reduce((s, v, j) => s + v * weights[j]!, 0));
-      const error = p - y[i]!;
-      for (let j = 0; j < features.length; j++) grad[j]! += error * X[i]![j]!;
+    return active.sort((a, b) => a - b);
+  };
+  const patterns = new Map<string, { active: number[]; n: number; paid: number }>();
+  let paidTotal = 0;
+  for (const r of jobs) {
+    const active = activeOf(r);
+    const isPaid = paid(r) ? 1 : 0;
+    paidTotal += isPaid;
+    const id = active.join(',');
+    const pattern = patterns.get(id);
+    if (pattern) {
+      pattern.n++;
+      pattern.paid += isPaid;
+    } else {
+      patterns.set(id, { active, n: 1, paid: isPaid });
     }
-    for (let j = 0; j < features.length; j++) weights[j]! -= rate * (grad[j]! / X.length + 0.01 * weights[j]!);
   }
+  if (paidTotal < MIN_MEDIAN || paidTotal >= jobs.length) return undefined;
+  const weights = fitLogisticPatterns([...patterns.values()], features.length, jobs.length);
   return {
     features: fields.map(([name]) => name),
     score: (r) => {
-      const row = new Array<number>(features.length).fill(0);
-      row[0] = 1;
-      for (const [name, value] of fields) {
-        const i = index.get(`${name}=${value(r)}`);
-        if (i !== undefined) row[i] = 1;
-      }
-      const p = sigmoid(row.reduce((s, v, j) => s + v * weights[j]!, 0));
+      let z = 0;
+      for (const i of activeOf(r)) z += weights[i]!;
+      const p = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
       return Math.max(0.05, Math.min(0.95, p));
     },
   };

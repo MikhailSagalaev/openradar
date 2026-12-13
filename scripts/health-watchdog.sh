@@ -21,8 +21,8 @@ now=$(date +%s)
 stamp() { date -Is; }
 
 # A deploy swaps the container, and its own script waits for /health: the seconds it is down are
-# not an outage.
-if ! flock -n /tmp/radar-deploy.lock true 2>/dev/null; then
+# not an outage. The lock is the one autodeploy.sh holds from its start to its end.
+if ! flock -n /tmp/radar-autodeploy.lock true 2>/dev/null; then
   echo "$(stamp) идёт деплой, /health не проверяется"
   exit 0
 fi
@@ -49,10 +49,15 @@ fi
 [ "$restarts" != "?" ] && echo "$restarts" > "$STATE.restarts"
 
 # ── down and back ────────────────────────────────────────────────────────────
+# How long the service was down, for the message: minutes, or less than a minute.
+lasted() {
+  local secs=$(( now - $(cat "$STATE" 2>/dev/null || echo "$now") ))
+  if [ "$secs" -lt 60 ]; then echo "меньше минуты"; else echo "$(( secs / 60 )) мин"; fi
+}
+
 if [ "$code" = "200" ]; then
   if [ -f "$STATE" ]; then
-    down_since=$(cat "$STATE" 2>/dev/null || echo "$now")
-    note="✅ [openradar] Снова отвечает на /health после $(( (now - down_since) / 60 )) мин простоя."
+    note="✅ [openradar] Снова отвечает на /health после $(lasted) простоя."
     docker exec "$CONTAINER" node dist/cli/index.js notify "$note" >/dev/null 2>&1 || true
     echo "$(stamp) $note"
     rm -f "$STATE" "$STATE.alerted"
@@ -70,9 +75,7 @@ else
   echo "$now" > "$STATE.alerted"
 fi
 
-down_since=$(cat "$STATE" 2>/dev/null || echo "$now")
-mins=$(( (now - down_since) / 60 ))
-note="🔴 [openradar] /health не отвечает (HTTP $code) уже ${mins} мин."
+note="🔴 [openradar] /health не отвечает (HTTP $code) уже $(lasted)."
 status=$(docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null || echo "нет контейнера")
 note="$note Контейнер: $status."
 docker exec "$CONTAINER" node dist/cli/index.js notify "$note" >/dev/null 2>&1 \

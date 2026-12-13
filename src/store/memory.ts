@@ -103,9 +103,10 @@ export class MemoryStore implements Store {
   async updateSource(id: string, patch: UpdateSourceInput): Promise<SourceRecord | null> {
     const current = this.sources.get(id);
     if (!current) return null;
-    // What the Postgres store does: a key named with undefined is removed, not kept as undefined.
+    // What the Postgres store does: the patch merges into the stored config, and a key named
+    // with undefined is removed, not kept as undefined.
     const config = patch.config
-      ? (Object.fromEntries(Object.entries(patch.config).filter(([, value]) => value !== undefined)) as Record<string, unknown>)
+      ? (Object.fromEntries(Object.entries({ ...current.config, ...patch.config }).filter(([, value]) => value !== undefined)) as Record<string, unknown>)
       : current.config;
     const updated: SourceRecord = {
       ...current,
