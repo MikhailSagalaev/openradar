@@ -1,4 +1,4 @@
-import { applyDecisions, decisionsEnabled, newDecisionKeys, newDecisionReplay, runDecisions, type DecisionKeyPool } from './decide.ts';
+import { applyDecisions, decisionsEnabled, newDecisionKeys, newDecisionReplay, RATE_LIMIT_PAUSE_MS, runDecisions, type DecisionKeyPool } from './decide.ts';
 import { runEnrichment } from './enrich.ts';
 import { runVisaSponsors } from '../research/visa-sponsors.ts';
 import { webPubkey } from '../hub/web-key.ts';
@@ -316,8 +316,10 @@ export class PollRunner {
         });
       })
       .then((summary) => {
-        // No credits or too many requests: an hour's pause, not a request every two minutes.
-        if (summary.stopped) this.nextDecisionsAt = Date.now() + 60 * 60 * 1000;
+        // No credits or a bad key: an hour's pause, not a request every two minutes. A refused
+        // route or a limit of the minute is over long before: the pause lasts until a key is free.
+        const pauseMs = summary.retryInMs ?? (summary.stopped === 429 ? RATE_LIMIT_PAUSE_MS : 60 * 60 * 1000);
+        if (summary.stopped) this.nextDecisionsAt = Date.now() + Math.max(EXTRACTION_INTERVAL_MS, pauseMs);
       })
       .catch((error) => {
         this.logger.warn('decisions failed', { error: error instanceof Error ? error.message : String(error) });

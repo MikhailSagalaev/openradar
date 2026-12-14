@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.92.59
+
+- **Decisions no longer stop for an hour on a refusal**: five times a day the decision service answered `403` to every key at once, and after each answer the worker waited out a whole hour — five hours a day without a classification, with junk and scam left in the feed. The keys were fine: an hour later every one of them worked. The answer was about the route, not the key. Now the first `403` parks a key for five minutes, a refusal that keeps coming doubles the pause up to the cooldown, an answer from the key resets the count, and a round with every key parked waits only until the first one is free. Four workers refused together are one answer, not four.
+- **`429` costs ten minutes, not sixty**: too many requests is a limit of the minute.
+
 ## 0.92.58
 
 - **A report no longer freezes the service**: a rebuild of `/research` held the event loop for 25 seconds five times an hour, and behind it waited every request, poll and model call. The requests in flight timed out at once, and the proxy's circuit breaker read that as a dead proxy and failed the next two minutes of decisions. The disclosure model is now fitted over feature patterns instead of over every post: the same weights to the ninth decimal, 1.1 seconds where there were 31 on 150,000 posts. The bootstrap intervals count their draws where they fall instead of sorting a resample per draw: the same intervals to the last digit, 0.7 seconds where there were 8.7. And the posts of a report are derived a fraction of a page at a time with the thread given up on the way: a page of two thousand stood five seconds, page after page, in every build and every hourly count.
