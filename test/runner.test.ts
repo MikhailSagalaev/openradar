@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DecisionKeyPool } from '../src/pipeline/decide.ts';
 
 // The poll loop, the outbox and the model extraction are stood in for: these tests are about
 // the runner's scheduling, not about what each job does.
@@ -16,6 +17,7 @@ vi.mock('../src/research/model.ts', async (importOriginal) => ({
 }));
 
 const { PollRunner } = await import('../src/pipeline/runner.ts');
+const { newDecisionKeys } = await import('../src/pipeline/decide.ts');
 const { ServiceMonitor } = await import('../src/core/services.ts');
 const { SinkRegistry } = await import('../src/sinks/index.ts');
 const { makeTestRuntime } = await import('./helpers.ts');
@@ -32,6 +34,7 @@ interface Internals {
   extractionRunning: boolean;
   nextDecisionsAt: number;
   lastExtractionAt: number;
+  decisionKeys?: DecisionKeyPool;
   timer: unknown;
   backgroundTimer: unknown;
   running: boolean;
@@ -89,7 +92,7 @@ describe('PollRunner decisions', () => {
     await runtime.store.close();
   });
 
-  it.each([401, 402, 403, 429])('pauses an hour after HTTP %i and reports the service down', async (status) => {
+  it.each([401, 402])('pauses an hour after HTTP %i and reports the service down', async (status) => {
     const injected = vi.fn(async () => new Response('no', { status }));
     const { runtime, internals, record } = await runnerWith(decideEnv, injected as unknown as typeof fetch);
     const before = Date.now();
@@ -102,6 +105,33 @@ describe('PollRunner decisions', () => {
     internals.runDecisionsIfDue();
     expect(internals.decisionsRunning).toBe(false);
     expect(injected.mock.calls.length).toBe(calls);
+    expect(globalFetch).not.toHaveBeenCalled();
+    await runtime.store.close();
+  });
+
+  // A refused route and a limit of the minute are over long before an hour: five hour-long
+  // gaps a day on the production node, each one ending with the same keys working.
+  it.each([[5, 403], [10, 429]])('pauses %i minutes, not an hour, after HTTP %i', async (minutes, status) => {
+    const injected = vi.fn(async () => new Response('no', { status }));
+    const { runtime, internals, record } = await runnerWith(decideEnv, injected as unknown as typeof fetch);
+    // The pool reads the clock of the test: a park of minutes passes without a wait.
+    const clock = { at: Date.now() };
+    internals.decisionKeys = newDecisionKeys(runtime.env as never, () => clock.at);
+    const before = Date.now();
+    internals.runDecisionsIfDue();
+    await vi.waitFor(() => expect(internals.decisionsRunning).toBe(false));
+    expect(internals.nextDecisionsAt).toBeGreaterThanOrEqual(before + minutes * 60_000);
+    expect(internals.nextDecisionsAt).toBeLessThan(before + 20 * 60_000);
+    expect(record).toHaveBeenCalledWith('subq', expect.any(String), 'error', expect.objectContaining({ httpStatus: status }));
+    // Paused: another tick right now asks nothing; once the pause is over, the model is asked again.
+    const calls = injected.mock.calls.length;
+    internals.runDecisionsIfDue();
+    expect(injected.mock.calls.length).toBe(calls);
+    clock.at += minutes * 60_000 + 1_000;
+    internals.nextDecisionsAt = Date.now() - 1;
+    internals.runDecisionsIfDue();
+    await vi.waitFor(() => expect(internals.decisionsRunning).toBe(false));
+    expect(injected.mock.calls.length).toBe(calls + 1);
     expect(globalFetch).not.toHaveBeenCalled();
     await runtime.store.close();
   });

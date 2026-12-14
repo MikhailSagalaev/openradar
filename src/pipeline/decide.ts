@@ -42,14 +42,26 @@ export function decideKeys(env: Env): string[] {
 
 /** A key that answers one of these is dead until the cooldown passes: bad key, no credits, no access. */
 const KEY_DEAD = new Set([401, 402, 403]);
+/**
+ * A forbidden answer is about the route more often than about the key: on the production node
+ * every key was refused at once five times a day and every key worked an hour later. So the
+ * first refusal parks a key for minutes, and only an answer that keeps coming parks it longer.
+ */
+const FORBIDDEN_COOLDOWN_MIN = 5;
+/** Too many requests is a limit of the minute; an hour's pause used to cost 59 of them. */
+export const RATE_LIMIT_PAUSE_MS = 10 * 60_000;
 
 export interface DecisionKeyPool {
   /** First key not parked, or undefined when every key is parked. */
   current(): string | undefined;
   /** Park a dead key; the next current() skips it until the cooldown passes. */
   park(key: string, status: number): void;
+  /** The key answered: a later refusal counts as the first one again. */
+  answered(key: string): void;
   /** Status that parked the most recent key — the batch's stop reason when all keys are parked. */
   parkedStatus(): number | undefined;
+  /** Time until the first parked key is worth asking again; undefined while some key is free. */
+  retryInMs(): number | undefined;
   readonly size: number;
 }
 
@@ -62,6 +74,7 @@ export function newDecisionKeys(env: Env, now: () => number = Date.now): Decisio
   const keys = decideKeys(env);
   const cooldownMs = (env.RADAR_DECIDE_KEY_COOLDOWN_MIN ?? 60) * 60_000;
   const parkedUntil = new Map<string, number>();
+  const refusals = new Map<string, number>();
   let lastStatus: number | undefined;
   return {
     size: keys.length,
@@ -78,11 +91,35 @@ export function newDecisionKeys(env: Env, now: () => number = Date.now): Decisio
       return undefined;
     },
     park(key, status) {
-      parkedUntil.set(key, now() + cooldownMs);
+      // Four workers refused together are one answer, not four: the pause stays what the first one set.
+      if (status === 403 && parkedUntil.has(key)) {
+        lastStatus = status;
+        return;
+      }
+      let pauseMs = cooldownMs;
+      if (status === 403) {
+        const strikes = (refusals.get(key) ?? 0) + 1;
+        refusals.set(key, strikes);
+        pauseMs = Math.min(cooldownMs, FORBIDDEN_COOLDOWN_MIN * 60_000 * 2 ** (strikes - 1));
+      }
+      parkedUntil.set(key, now() + pauseMs);
       lastStatus = status;
+    },
+    answered(key) {
+      refusals.delete(key);
     },
     parkedStatus() {
       return lastStatus;
+    },
+    retryInMs() {
+      const at = now();
+      let soonest: number | undefined;
+      for (const key of keys) {
+        const until = parkedUntil.get(key);
+        if (until === undefined || until <= at) return undefined;
+        if (soonest === undefined || until < soonest) soonest = until;
+      }
+      return soonest === undefined ? undefined : soonest - at;
     },
   };
 }
@@ -117,6 +154,8 @@ export interface DecideSummary {
   replayed: number;
   /** The service said to stop: no credits, a bad key or too many requests. */
   stopped?: number;
+  /** When a stopped round should run again: until the first parked key is free, if the pool knows. */
+  retryInMs?: number;
 }
 
 /** The text the model sees: contacts cut, and a long post cut at a word boundary. */
@@ -167,7 +206,9 @@ async function askOne(lead: { id: string; title: string; text: string }, deps: D
       return response.status;
     }
     const decidedAt = (deps.now?.() ?? new Date()).toISOString();
-    return parseDecision(await response.json(), lead.id, env.RADAR_DECIDE_MODEL!, decidedAt);
+    const decision = parseDecision(await response.json(), lead.id, env.RADAR_DECIDE_MODEL!, decidedAt);
+    deps.keys?.answered(key);
+    return decision;
   }
 }
 
@@ -280,5 +321,6 @@ export async function runDecisions(deps: DecideDeps, limit: number): Promise<Dec
       }
     }
   }));
+  if (summary.stopped !== undefined) summary.retryInMs = deps.keys?.retryInMs();
   return summary;
 }

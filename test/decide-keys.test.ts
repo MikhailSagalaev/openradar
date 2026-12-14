@@ -72,6 +72,48 @@ describe('the key pool', () => {
     pool.park('a', 402);
     expect(pool.current()).toBe('a');
   });
+
+  // The production node: every key refused at once five times a day, and every key working an
+  // hour later. The answer was about the route, so the pause must end before the hour.
+  it('a refused route parks a key for five minutes, doubling while the answer stays, up to the cooldown', () => {
+    let at = 1_000_000;
+    const pool = newDecisionKeys({ ...base, SUBQ_API_KEYS: 'a' } as never, () => at);
+    for (const minutes of [5, 10, 20, 40, 60, 60]) {
+      // The worker asks the pool for a key before every call; the park of the last round has passed.
+      expect(pool.current()).toBe('a');
+      pool.park('a', 403);
+      expect(pool.current()).toBeUndefined();
+      expect(pool.retryInMs()).toBe(minutes * 60_000);
+      at += minutes * 60_000;
+    }
+    expect(pool.current()).toBe('a');
+    // The key answered since: the next refusal is the first one again.
+    pool.answered('a');
+    pool.park('a', 403);
+    expect(pool.retryInMs()).toBe(5 * 60_000);
+  });
+
+  it('says when the first parked key is free, and nothing while some key is free', () => {
+    let at = 1_000_000;
+    const pool = newDecisionKeys({ ...base, SUBQ_API_KEYS: 'a,b' } as never, () => at);
+    expect(pool.retryInMs()).toBeUndefined();
+    pool.park('a', 402);
+    expect(pool.retryInMs()).toBeUndefined();
+    pool.park('b', 403);
+    expect(pool.retryInMs()).toBe(5 * 60_000);
+    at += 5 * 60_000;
+    expect(pool.current()).toBe('b');
+    expect(pool.retryInMs()).toBeUndefined();
+    // The same refusal again: twice the pause, still far shorter than the dead key's.
+    pool.park('b', 403);
+    expect(pool.retryInMs()).toBe(10 * 60_000);
+  });
+
+  it('counts four workers refused together as one answer', () => {
+    const pool = newDecisionKeys({ ...base, SUBQ_API_KEYS: 'a' } as never, () => 1_000_000);
+    for (let worker = 0; worker < 4; worker++) pool.park('a', 403);
+    expect(pool.retryInMs()).toBe(5 * 60_000);
+  });
 });
 
 describe('rotating keys in a round', () => {
@@ -119,6 +161,20 @@ describe('rotating keys in a round', () => {
     const before = calls;
     await runDecisions({ store: runtime.store, env: runtime.env, logger, fetchImpl, keys }, 10);
     expect(calls).toBeGreaterThan(before);
+  });
+
+  it('every key refused at once stops the round and says to ask again in minutes', async () => {
+    const runtime = await withLeads(['a', 'b', 'c', 'd'], { SUBQ_API_KEYS: 'k1,k2' });
+    const fetchImpl = (async () => new Response('{}', { status: 403 })) as unknown as typeof fetch;
+    const keys = newDecisionKeys(runtime.env);
+    const summary = await runDecisions({ store: runtime.store, env: runtime.env, logger, fetchImpl, keys }, 10);
+    expect(summary.stopped).toBe(403);
+    expect(summary.retryInMs).toBeGreaterThan(4 * 60_000);
+    expect(summary.retryInMs).toBeLessThanOrEqual(5 * 60_000);
+    // A round stopped by too many requests leaves the choice of the pause to the runner.
+    const limited = await runDecisions({ store: runtime.store, env: runtime.env, logger, keys: newDecisionKeys(runtime.env), fetchImpl: (async () => new Response('{}', { status: 429 })) as unknown as typeof fetch }, 10);
+    expect(limited.stopped).toBe(429);
+    expect(limited.retryInMs).toBeUndefined();
   });
 
   it('works with the single key as before when no pool is given', async () => {
