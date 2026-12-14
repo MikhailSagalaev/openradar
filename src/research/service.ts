@@ -3,8 +3,9 @@
  * and frozen monthly snapshots, saved once the month is over.
  */
 import type { Store } from '../core/store.ts';
-import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
+import { gunzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { setImmediate as turnOfTheLoop } from 'node:timers/promises';
 import { deriveRecord, type DeriveOptions, type ResearchRecord } from './derive.ts';
@@ -86,9 +87,10 @@ export async function saveLiveSnapshot(dir = '.'): Promise<void> {
 }
 
 /** Load a snapshot written by saveLiveSnapshot, if it is fresh enough to show. */
-export function loadLiveSnapshot(now: Date = new Date(), dir = '.'): boolean {
+export async function loadLiveSnapshot(now: Date = new Date(), dir = '.'): Promise<boolean> {
   try {
-    const raw = JSON.parse(gunzipSync(readFileSync(join(dir, SNAPSHOT_FILE))).toString('utf8')) as { at?: number; report?: Report; records?: ResearchRecord[] };
+    const packed = await readFile(join(dir, SNAPSHOT_FILE));
+    const raw = JSON.parse((await promisify(gunzip)(packed)).toString('utf8')) as { at?: number; report?: Report; records?: ResearchRecord[] };
     if (!raw.at || !raw.report || !Array.isArray(raw.records)) return false;
     if (now.getTime() - raw.at > 26 * 60 * 60_000) return false;
     cached = { at: raw.at, report: raw.report, records: raw.records };

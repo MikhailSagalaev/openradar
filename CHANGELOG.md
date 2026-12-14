@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.92.61
+
+- **Greenhouse board details are read a few at a time** (`src/sources/ats.ts`): a cold cache read every fresh job of a board one after another — 278 details held a poll for 494 s on production and pushed the whole run past its deadline, leaving 107 sources for the next tick. Up to four detail reads are in flight now, while the shared vendor clock still spaces their starts (`vendorWait` reserves the slot before sleeping, so parallel callers keep the pace).
+- **Snapshots load off the main thread at startup**: the live report and openradar index snapshots were read with `readFileSync` + `gunzipSync` during boot; both are read and unpacked asynchronously now.
+- **Georgian lari in extraction**: `GEL` is in the model's currency enum and prompt — a pay in lari used to lose both the amount and the currency.
+
 ## 0.92.60
 
 - **An outbound relay in a cloud machine (`deploy/smol-relay`).** Groq, OpenRouter and Jev answer `403` to the server's region and to Tor exits alike. A machine in the United States with an ordinary address is let in: a tunnel inside the machine, and an HTTP proxy next to the app whose every connection is one WebSocket to it. The relay reaches any public host behind a shared secret and never a private address — the metadata service of the cloud among them. Measured from the production server: a new connection costs 0.8 s, a page of Telegram comes in 1.5 s (1.2 s through Tor), 10 MB in 2.4 s, a request on a kept connection in 0.12 s. `create-machine.mjs` makes the machine and writes the bridge's settings; the key of the cloud never reaches the server.
