@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.92.60
+
+- **An outbound relay in a cloud machine (`deploy/smol-relay`).** Groq, OpenRouter and Jev answer `403` to the server's region and to Tor exits alike. A machine in the United States with an ordinary address is let in: a tunnel inside the machine, and an HTTP proxy next to the app whose every connection is one WebSocket to it. The relay reaches any public host behind a shared secret and never a private address — the metadata service of the cloud among them. Measured from the production server: a new connection costs 0.8 s, a page of Telegram comes in 1.5 s (1.2 s through Tor), 10 MB in 2.4 s, a request on a kept connection in 0.12 s. `create-machine.mjs` makes the machine and writes the bridge's settings; the key of the cloud never reaches the server.
+- **The first proxy of a list is the one used.** With `RADAR_PROXY_FALLBACK=true` the first proxy that is up takes every request and the rest serve only while its circuit is open. A list used to be shared round-robin, so a spare Tor left half the polls through itself.
+- `test/smol-relay.test.ts` runs both ends on the loopback and holds the protocol to: a plain request, a body up, 3 MB down without a lost or reordered byte, a tunnel kept for the requests that follow, and three refusals — a host outside the allow-list, a bridge without the secret, a handshake with the wrong secret.
+
 ## 0.92.59
 
 - **Decisions no longer stop for an hour on a refusal**: five times a day the decision service answered `403` to every key at once, and after each answer the worker waited out a whole hour — five hours a day without a classification, with junk and scam left in the feed. The keys were fine: an hour later every one of them worked. The answer was about the route, not the key. Now the first `403` parks a key for five minutes, a refusal that keeps coming doubles the pause up to the cooldown, an answer from the key resets the count, and a round with every key parked waits only until the first one is free. Four workers refused together are one answer, not four.

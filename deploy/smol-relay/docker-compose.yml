@@ -1,0 +1,26 @@
+# The end of the outbound relay that runs next to the app. See README.md.
+#   RELAY_BIND=172.20.0.1 RELAY_ENV_FILE=/opt/smol-relay/bridge.env docker compose up -d
+# The scripts are read from this checkout, the secret from outside it (create-machine.mjs
+# writes it): a checkout of the next release must never touch it.
+# RELAY_BIND is an address of this host that the app's container can reach: the gateway of
+# its Docker network, the address Tor listens on too.
+name: radar-relay
+services:
+  relay_bridge:
+    image: node:22-alpine
+    container_name: radar_relay_bridge
+    restart: unless-stopped
+    command: ["node", "/relay/bridge.mjs"]
+    volumes:
+      - ./bridge.mjs:/relay/bridge.mjs:ro
+    env_file:
+      - ${RELAY_ENV_FILE:-./bridge.env}
+    environment:
+      RELAY_HOST: 0.0.0.0
+    ports:
+      - "${RELAY_BIND:-127.0.0.1}:${RELAY_PORT:-9180}:9180"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

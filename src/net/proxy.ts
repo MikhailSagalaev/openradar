@@ -98,12 +98,14 @@ function track<T>(request: Promise<T>, proxyUrl: string): Promise<T> {
 /**
  * Extracts proxy URLs (https://, http://, socks5://) and picks the next one (round-robin).
  * A proxy whose circuit is open is skipped; when every one is down the turn is still taken.
+ * With RADAR_PROXY_FALLBACK=true the first one that is up takes every request: the rest are a spare.
  */
 export function selectProxyUrl(rawUrl: string): string {
   if (!rawUrl || !rawUrl.trim()) return '';
   const matches = rawUrl.match(/(?:https?|socks5?):\/\/[^\s,]+/gi);
   if (!matches || matches.length === 0) return '';
   if (matches.length === 1) return matches[0]!;
+  if (process.env.RADAR_PROXY_FALLBACK === 'true') return matches.find((selected) => isUp(selected)) ?? matches[0]!;
   for (let i = 0; i < matches.length; i++) {
     const selected = matches[proxyIndex % matches.length]!;
     proxyIndex = (proxyIndex + 1) % matches.length;
