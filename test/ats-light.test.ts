@@ -74,6 +74,35 @@ describe('greenhouse light poll', () => {
     expect(calls.filter((u) => u.includes('/jobs/2?'))).toHaveLength(2); // cold start + the change
   });
 
+  it('reads a cold board\'s details a few at a time, not one after another', async () => {
+    const jobs = Array.from({ length: 8 }, (_, i) => ({
+      id: i + 1, title: `Role ${i + 1}`, absolute_url: `https://boards.greenhouse.io/big/jobs/${i + 1}`,
+      location: { name: 'Remote' }, first_published: FRESH, updated_at: { absolute_time: FRESH },
+    }));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const ctx: PollContext = {
+      fetchImpl: (async (url: unknown) => {
+        const u = String(url);
+        if (u.includes('content=false')) return new Response(JSON.stringify({ jobs }), { status: 200 });
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        inFlight--;
+        const id = Number(u.match(/jobs\/(\d+)/)?.[1]);
+        return new Response(JSON.stringify({ ...jobs[id - 1]!, content: '<p>Build things.</p>' }), { status: 200 });
+      }) as unknown as typeof fetch,
+      userAgent: 'test', timeoutMs: 5000, now: () => NOW, logger, ghostCheck: false,
+    };
+    const src = makeSource({
+      kind: 'ats', title: 'Big GH', id: 'source-big',
+      config: { provider: 'greenhouse', companies: ['big=Big'], perPoll: 5, perCompany: 10, vendorPaceMs: 0 },
+    });
+    const leads = await poll(src, ctx);
+    expect(leads).toHaveLength(8);
+    expect(maxInFlight).toBeGreaterThan(1);
+  });
+
   it('feeds the exact board id set to ghost-job diffing', async () => {
     const runtime = makeTestRuntime();
     const source = await runtime.store.createSource({

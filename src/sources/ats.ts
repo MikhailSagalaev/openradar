@@ -619,6 +619,8 @@ const ATS_MAX_BYTES = 40 * 1024 * 1024;
 
 /** Tries per board: a stalled answer usually comes through on a new connection. */
 const BOARD_ATTEMPTS = 3;
+/** Detail reads in flight at once on one Greenhouse board; the vendor pace still spaces their starts. */
+const GREENHOUSE_DETAIL_CONCURRENCY = 4;
 const BROKEN_ANSWER = /abort|terminated|timed? ?out|fetch failed|socket|ECONNRESET/i;
 
 /**
@@ -642,9 +644,12 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** One shared clock per vendor, so sharded sources of one system never burst it. */
 async function vendorWait(vendorKey: string, paceMs: number): Promise<void> {
-  const wait = paceMs - (Date.now() - (vendorLastCall.get(vendorKey) ?? 0));
-  if (wait > 0) await sleep(wait);
-  vendorLastCall.set(vendorKey, Date.now());
+  // Reserve the next slot before sleeping, so calls running in parallel keep their distance.
+  const now = Date.now();
+  const previous = vendorLastCall.get(vendorKey);
+  const at = previous === undefined ? now : Math.max(now, previous + paceMs);
+  vendorLastCall.set(vendorKey, at);
+  if (at > now) await sleep(at - now);
 }
 
 function greenhouseUpdatedAt(job: GreenhouseJob): string {
@@ -681,20 +686,27 @@ async function greenhouseLight(
     .sort((a, b) => greenhouseUpdatedAt(b).localeCompare(greenhouseUpdatedAt(a)))
     .slice(0, perCompany);
   const leads: RawLead[] = [];
-  for (const j of changed) {
-    try {
-      if (vendorOk.get(vendorKey) !== false) await vendorWait(vendorKey, paceMs);
-      const detail = JSON.parse(await fetchBoard(ctx, `${boardUrl}/jobs/${j.id}?questions=false`)) as GreenhouseJob;
-      leads.push(...fromGreenhouse(source, slug, name, JSON.stringify({ jobs: [detail] })));
-      vendorOk.set(vendorKey, true);
-    } catch (error) {
-      vendorOk.set(vendorKey, false);
-      next.delete(String(j.id)); // retry on the next rotation
-      ctx.logger.warn('Greenhouse job detail failed, will retry next rotation', {
-        provider: 'greenhouse', slug, id: j.id, error: error instanceof Error ? error.message : String(error),
-      });
+  // A cold cache reads every fresh job of a board: one by one, a big board held a poll for
+  // minutes. A few in flight at once, with the shared vendor clock still spacing the starts.
+  const workers = Math.min(changed.length, GREENHOUSE_DETAIL_CONCURRENCY);
+  const readDetails = async (worker: number): Promise<void> => {
+    for (let index = worker; index < changed.length; index += workers) {
+      const j = changed[index]!;
+      try {
+        if (vendorOk.get(vendorKey) !== false) await vendorWait(vendorKey, paceMs);
+        const detail = JSON.parse(await fetchBoard(ctx, `${boardUrl}/jobs/${j.id}?questions=false`)) as GreenhouseJob;
+        leads.push(...fromGreenhouse(source, slug, name, JSON.stringify({ jobs: [detail] })));
+        vendorOk.set(vendorKey, true);
+      } catch (error) {
+        vendorOk.set(vendorKey, false);
+        next.delete(String(j.id)); // retry on the next rotation
+        ctx.logger.warn('Greenhouse job detail failed, will retry next rotation', {
+          provider: 'greenhouse', slug, id: j.id, error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: workers }, (_, worker) => readDetails(worker)));
   boardLight.set(`${source.id}:${slug}`, next);
   return { leads, present: new Set(next.keys()) };
 }

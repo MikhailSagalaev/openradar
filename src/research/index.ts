@@ -9,9 +9,11 @@
  * arrive a little late.
  */
 import type { ResearchDailyRow, Store } from '../core/store.ts';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { gunzip, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
 import { SOURCE_PRESETS, presetSource } from '../sources/presets.ts';
 import { OTHER_ROLE, roleDef, type DeriveOptions, type ResearchRecord } from './derive.ts';
 import { TECH_ROLES } from './report.ts';
@@ -619,9 +621,10 @@ export function saveIndexSnapshot(dir = '.'): void {
 }
 
 /** Load a snapshot written by saveIndexSnapshot, if it is fresh enough to show. */
-export function loadIndexSnapshot(now: Date = new Date(), dir = '.'): boolean {
+export async function loadIndexSnapshot(now: Date = new Date(), dir = '.'): Promise<boolean> {
   try {
-    const raw = JSON.parse(gunzipSync(readFileSync(join(dir, SNAPSHOT_FILE))).toString('utf8')) as { at?: number; index?: OpenradarIndex };
+    const packed = await readFile(join(dir, SNAPSHOT_FILE));
+    const raw = JSON.parse((await promisify(gunzip)(packed)).toString('utf8')) as { at?: number; index?: OpenradarIndex };
     if (!raw.at || !raw.index) return false;
     if (now.getTime() - raw.at > 26 * 60 * 60_000) return false;
     cached = { at: raw.at, index: raw.index };

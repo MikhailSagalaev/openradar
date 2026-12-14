@@ -380,6 +380,9 @@ describe('model extraction', () => {
   it('keeps only answers of the expected shape', () => {
     expect(parseModelAnswer('{"isPost":true,"confidence":0.9,"role":"bots","payMin":50000,"payMax":50000,"currency":"rub","period":"project","skills":["Python"]}'))
       .toEqual({ isPost: true, confidence: 0.9, role: 'bots', payMin: 50000, payMax: 50000, currency: 'RUB', period: 'project', skills: ['Python'] });
+    // Georgian lari used to fall out of the schema and its pay with it.
+    expect(parseModelAnswer('{"isPost":true,"confidence":0.9,"payMin":3000,"payMax":4000,"currency":"gel","period":"month"}'))
+      .toEqual({ isPost: true, confidence: 0.9, payMin: 3000, payMax: 4000, currency: 'GEL', period: 'month' });
     // An unknown role, a made-up grade and pay without a currency are dropped.
     expect(parseModelAnswer('{"isPost":true,"confidence":2,"role":"astronaut","grade":"guru","payMin":1000}')).toEqual({ isPost: true, confidence: 1 });
     expect(parseModelAnswer('not json')).toBeUndefined();

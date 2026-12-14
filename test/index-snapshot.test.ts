@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,39 +19,39 @@ describe('index snapshot', () => {
     writeFileSync(join(dir, 'data', 'cache', 'openradar-index.json.gz'), gzipSync(Buffer.from(body, 'utf8')));
   }
 
-  it('reads back a fresh snapshot', () => {
+  it('reads back a fresh snapshot', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-index-'));
     try {
       resetIndexCache();
-      expect(loadIndexSnapshot(new Date(), dir)).toBe(false);
+      expect(await loadIndexSnapshot(new Date(), dir)).toBe(false);
       writeSnapshot(dir, Date.parse('2026-11-30T12:00:00Z'));
-      expect(loadIndexSnapshot(new Date('2026-11-30T13:00:00Z'), dir)).toBe(true);
+      expect(await loadIndexSnapshot(new Date('2026-11-30T13:00:00Z'), dir)).toBe(true);
     } finally {
       resetIndexCache();
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('ignores a snapshot older than a day', () => {
+  it('ignores a snapshot older than a day', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-index-'));
     try {
       resetIndexCache();
       writeSnapshot(dir, Date.parse('2026-11-28T12:00:00Z'));
-      expect(loadIndexSnapshot(new Date('2026-11-30T12:00:00Z'), dir)).toBe(false);
+      expect(await loadIndexSnapshot(new Date('2026-11-30T12:00:00Z'), dir)).toBe(false);
     } finally {
       resetIndexCache();
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('ignores broken gzip and writes nothing without a built index', () => {
+  it('ignores broken gzip and writes nothing without a built index', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-index-'));
     try {
       resetIndexCache();
       expect(() => saveIndexSnapshot(dir)).not.toThrow();
       mkdirSync(join(dir, 'data', 'cache'), { recursive: true });
       writeFileSync(join(dir, 'data', 'cache', 'openradar-index.json.gz'), 'not gzip');
-      expect(loadIndexSnapshot(new Date(), dir)).toBe(false);
+      expect(await loadIndexSnapshot(new Date(), dir)).toBe(false);
     } finally {
       resetIndexCache();
       rmSync(dir, { recursive: true, force: true });

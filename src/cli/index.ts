@@ -986,8 +986,8 @@ function buildProgram(): Command {
             const { openradarIndex, loadIndexSnapshot } = await import('../research/index.ts');
             // A snapshot from the last day is served at once while the cold build runs: the
             // first build derives a month of posts and took 206 s on production.
-            if (loadLiveSnapshot(new Date())) runtime.logger.info('research snapshot loaded');
-            if (loadIndexSnapshot(new Date())) runtime.logger.info('index snapshot loaded');
+            if (await loadLiveSnapshot(new Date())) runtime.logger.info('research snapshot loaded');
+            if (await loadIndexSnapshot(new Date())) runtime.logger.info('index snapshot loaded');
             await liveReport(runtime.store, new Date(), { useModel });
             await openradarIndex(runtime.store, new Date(), { useModel });
             runtime.logger.info('startup research cache warmed');
