@@ -2,6 +2,7 @@ node_modules/
 dist/
 data/
 .env
+deploy/smol-relay/bridge.env
 *.log
 .DS_Store
 coverage/

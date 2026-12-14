@@ -62,7 +62,7 @@ CI runs that suite twice: against `pgvector/pgvector:pg18-trixie` (no `pg_search
 | `extension/` | Browser extension (Manifest V3) for 1-click lead capture, market pay estimation, and collector |
 | `sdk/python/` | Zero-dependency Python SDK (`HubClient`, `NodeClient`, BIP-340 `Key`, Telethon/Pyrogram helpers) |
 | `integrations/` | Ready-made n8n workflow templates over the public API |
-| `deploy/` | Auxiliary deployables (`model-relay/`: Vercel relay to the Groq API); the server itself deploys with `deploy-server.sh` + `docker-compose.yml` |
+| `deploy/` | Auxiliary deployables (`model-relay/`: Vercel relay to the Groq API; `smol-relay/`: an outbound HTTP proxy through a cloud machine abroad, for the services that refuse this region and Tor alike); the server itself deploys with `deploy-server.sh` + `docker-compose.yml` |
 | `plans/` | Numbered implementation plans for agents (`plans/README.md`) |
 | `docs/` | User and architecture docs (Russian and English) |
 

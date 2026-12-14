@@ -51,6 +51,34 @@ describe('source proxy', () => {
     expect(fourth).toBe('http://127.0.0.1:9081');
   });
 
+  // A cloud relay and Tor behind it: the relay takes every request while it works, and Tor is
+  // used only while the relay's circuit is open. Shared round-robin, half the polls would still
+  // leave through Tor.
+  it('with RADAR_PROXY_FALLBACK the first proxy that is up takes every request', async () => {
+    process.env.RADAR_PROXY_URL = 'http://127.0.0.1:9180, http://127.0.0.1:9080';
+    process.env.RADAR_PROXY_FALLBACK = 'true';
+    try {
+      expect([resolveProxyUrl(), resolveProxyUrl(), resolveProxyUrl()]).toEqual([
+        'http://127.0.0.1:9180',
+        'http://127.0.0.1:9180',
+        'http://127.0.0.1:9180',
+      ]);
+      const relay = { ...options, proxyUrl: 'http://127.0.0.1:9180' };
+      const failing = (async () => {
+        throw refused();
+      }) as unknown as typeof fetch;
+      await expect(fetchTextViaProxy('https://t.me/s/jobs', relay, failing)).rejects.toThrow('fetch failed');
+      await expect(fetchTextViaProxy('https://t.me/s/jobs', relay, failing)).rejects.toThrow('fetch failed');
+      expect([resolveProxyUrl(), resolveProxyUrl()]).toEqual(['http://127.0.0.1:9080', 'http://127.0.0.1:9080']);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + PROXY_DOWN_MS + 1);
+      expect(resolveProxyUrl()).toBe('http://127.0.0.1:9180');
+    } finally {
+      vi.useRealTimers();
+      delete process.env.RADAR_PROXY_FALLBACK;
+    }
+  });
+
   it('handles empty or whitespace raw proxy strings', () => {
     expect(selectProxyUrl('')).toBe('');
     expect(selectProxyUrl('   ')).toBe('');
