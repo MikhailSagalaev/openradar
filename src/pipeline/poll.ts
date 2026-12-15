@@ -1,4 +1,11 @@
-import { DEFAULT_ERROR_BASE_INTERVAL_SEC, MAX_BACKOFF_INTERVAL_SEC, pollBackoffFactor, shouldQuarantineSource } from '../core/source-health.ts';
+import {
+  DEFAULT_ERROR_BASE_INTERVAL_SEC,
+  MAX_BACKOFF_INTERVAL_SEC,
+  pollBackoffFactor,
+  QUIET_MAX_INTERVAL_SEC,
+  quietBackoffFactor,
+  shouldQuarantineSource,
+} from '../core/source-health.ts';
 import { randomUUID } from 'node:crypto';
 import type { PollContext, SourceRecord } from '../core/types.ts';
 import { sourceProxyUrl } from '../net/proxy.ts';
@@ -166,6 +173,18 @@ export function pLimit(concurrency: number) {
 
 /** When each source was last started in this process; drives the order and per-source intervals. */
 const lastPolledAt = new Map<string, number>();
+const quietStreaks = new Map<string, number>();
+
+function notePollResult(summary: PollSummary): void {
+  if (summary.error) return;
+  if (summary.inserted > 0) {
+    quietStreaks.delete(summary.sourceId);
+    return;
+  }
+  quietStreaks.set(summary.sourceId, (quietStreaks.get(summary.sourceId) ?? 0) + 1);
+}
+
+export const HEAVY_LANE_CONCURRENCY = 4;
 
 export interface PollAllOptions {
   /** Do not start sources after this moment (epoch ms); the rest go first on the next run. */
@@ -217,9 +236,14 @@ export async function pollAll(deps: PollDeps, options: PollAllOptions = {}): Pro
     }
 
     const factor = pollBackoffFactor(health);
-    const effectiveIntervalSec = factor > 1
+    const errorIntervalSec = factor > 1
       ? Math.min((baseIntervalSec || DEFAULT_ERROR_BASE_INTERVAL_SEC) * factor, MAX_BACKOFF_INTERVAL_SEC)
       : baseIntervalSec;
+    const quietFactor = quietBackoffFactor(quietStreaks.get(source.id) ?? 0);
+    const quietIntervalSec = quietFactor > 1
+      ? Math.min((baseIntervalSec || DEFAULT_ERROR_BASE_INTERVAL_SEC) * quietFactor, QUIET_MAX_INTERVAL_SEC)
+      : baseIntervalSec;
+    const effectiveIntervalSec = Math.max(baseIntervalSec, errorIntervalSec, quietIntervalSec);
 
     const last = lastPolledAt.get(source.id);
     if (effectiveIntervalSec > 0 && last !== undefined && now - last < effectiveIntervalSec * 1000) {
@@ -233,7 +257,7 @@ export async function pollAll(deps: PollDeps, options: PollAllOptions = {}): Pro
   const concurrency = Math.max(1, deps.env.RADAR_POLL_CONCURRENCY ?? 16);
   const fastLimit = pLimit(concurrency);
   const proxyLimit = pLimit(Math.max(1, Math.min(concurrency, 4)));
-  const heavyLimit = pLimit(Math.max(1, Math.min(concurrency, 2)));
+  const heavyLimit = pLimit(Math.max(1, Math.min(concurrency, HEAVY_LANE_CONCURRENCY)));
   const laneFor = (source: SourceRecord) => {
     if (source.kind === 'ats' || source.kind === 'sitemap') return heavyLimit;
     if (source.kind === 'telegram' || sourceProxyUrl(source.config)) return proxyLimit;
@@ -249,12 +273,15 @@ export async function pollAll(deps: PollDeps, options: PollAllOptions = {}): Pro
       laneFor(source)(async () => {
         if (options.deadline !== undefined && Date.now() > options.deadline) return null;
         lastPolledAt.set(source.id, Date.now());
-        return pollSource(source, deps);
+        const result = await pollSource(source, deps);
+        notePollResult(result);
+        return result;
       }),
     ),
     ...onProbation.map((source) =>
       laneFor(source)(async () => {
         const result = await pollSource(source, deps);
+        notePollResult(result);
         await settleProbation(source, result, deps);
         return result;
       }),

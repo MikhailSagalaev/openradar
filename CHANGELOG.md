@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.92.63
+
+- **Quiet sources back off instead of spending every tick**: a source that answers but inserts nothing is stretched after six empty polls, then doubled again at 15, 30 and 60 polls (2×, 4×, 8×, 16×) up to a four-hour interval. An explicit `intervalSec` is never shortened, error backoff still applies by taking the larger interval, and one poll that brings a lead resets the streak immediately. Production had hundreds of feeds polled around the clock while returning only duplicates or no posts at all.
+- **Greenhouse details are bounded per poll**: `detailCap` (200 by default) and `detailBudgetMs` (90 s by default) cap the detail reads of one ATS source poll, so a cold huge board cannot hold the tick past its deadline. Unread or failed details stay out of the cache and are picked up on later rotations. The ghost-job diff now receives the full board's external IDs instead of bare job IDs — a listed job whose detail failed stays active, and previously source-closed Greenhouse leads restore on the next complete listing.
+- **Heavy lane concurrency raised from 2 to 4**, matching the ATS and sitemap load the poller now actually finishes within a tick.
+- **HTTP 429 rotates the extraction pool**: a rate-limited provider is paused for its `Retry-After` (or the 60 s default) while the next provider takes the same post or batch. If every provider is rate-limited, the batch pauses for the shortest remaining wait instead of retrying a slammed endpoint; a single provider keeps the old pause-without-parking behaviour.
+
 ## 0.92.62
 
 - **FreeAI as an optional extraction and classifier provider** (`docs/LOCAL_LLM.md`, `.env.example`): the free OpenAI-compatible gateway works through the existing `RADAR_EXTRACT_PROVIDER=openai` path — `auto/coding:free` primary, `cheaperinference/subq-savant-1.4` fallback, 60 posts/hour, shadow mode by default. Limits are documented: 100 requests/min per account, temporary promo until 2026-12-15, silent model substitution, `zero_data_retention=false`.

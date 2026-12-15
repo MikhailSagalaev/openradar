@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countFailedInRow, pollBackoffFactor, runSourceHygiene, shouldQuarantineSource, sourceState, zeroFlowSources } from '../src/core/source-health.ts';
+import { countFailedInRow, pollBackoffFactor, quietBackoffFactor, runSourceHygiene, shouldQuarantineSource, sourceState, zeroFlowSources } from '../src/core/source-health.ts';
 import type { RunRecord, SourceRecord } from '../src/core/types.ts';
 import { createTestStore } from './helpers.ts';
 
@@ -86,6 +86,18 @@ describe('source state', () => {
     expect(updated?.enabled).toBe(false);
     expect(updated?.config.autoDisableReason).toContain('dead_endpoint');
     await store.close();
+  });
+
+  it('stretches quiet sources only after six empty polls', () => {
+    expect(quietBackoffFactor(0)).toBe(1);
+    expect(quietBackoffFactor(5)).toBe(1);
+    expect(quietBackoffFactor(6)).toBe(2);
+    expect(quietBackoffFactor(14)).toBe(2);
+    expect(quietBackoffFactor(15)).toBe(4);
+    expect(quietBackoffFactor(29)).toBe(4);
+    expect(quietBackoffFactor(30)).toBe(8);
+    expect(quietBackoffFactor(59)).toBe(8);
+    expect(quietBackoffFactor(60)).toBe(16);
   });
 });
 

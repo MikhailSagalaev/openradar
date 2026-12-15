@@ -73,6 +73,35 @@ describe('batched model extraction (план 021E/D2)', () => {
     await runtime.store.close();
   });
 
+  it('rotates a rate-limited batch to the next provider', async () => {
+    const runtime = makeTestRuntime({
+      RADAR_EXTRACT_ENABLED: true,
+      RADAR_EXTRACT_PROVIDERS: [{ baseUrl: 'https://dead.test/v1', apiKey: 'dk', model: 'dead-model' }, live],
+      RADAR_EXTRACT_BATCH: 3,
+      RADAR_EXTRACT_APPLY: false,
+    } as never);
+    const source = await runtime.store.createSource({ kind: 'telegram', title: 'tg', config: { channel: 'jobs' } });
+    for (let i = 0; i < 3; i++) {
+      await runtime.store.insertLead({
+        id: `m${i}`, sourceId: source.id, type: 'gig', title: `Нужен бот ${i}`, text: 'Бот для записи клиентов, плачу 15 тысяч',
+        fingerprint: `f${i}`, titleKey: `k${i}`, status: 'new', score: 50, reasons: [], skills: [], createdAt: new Date().toISOString(),
+      } as never);
+    }
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://dead.test')) return new Response('{}', { status: 429 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ results: [facts, facts, facts] }) } }] }), { status: 200 });
+    }) as typeof fetch;
+    const providers = newExtractProviders(runtime.env);
+    const summary = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
+    expect(summary).toMatchObject({ asked: 3, saved: 3, failed: 0 });
+    expect(summary.pausedMs).toBeUndefined();
+    expect(calls).toEqual(['https://dead.test/v1/chat/completions', 'https://live.test/v1/chat/completions']);
+    await runtime.store.close();
+  });
+
   it('keeps one lead per call when RADAR_EXTRACT_BATCH is 0', async () => {
     const runtime = await withLeads(2);
     let calls = 0;

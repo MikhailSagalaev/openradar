@@ -103,6 +103,56 @@ describe('greenhouse light poll', () => {
     expect(maxInFlight).toBeGreaterThan(1);
   });
 
+  it('bounds detail reads by cap and finishes the board on later rotations', async () => {
+    const calls: string[] = [];
+    const src = makeSource({
+      kind: 'ats', title: 'Cap GH', id: 'source-cap',
+      config: { provider: 'greenhouse', companies: ['acme=Acme'], perPoll: 5, perCompany: 10, vendorPaceMs: 0, detailCap: 1 },
+    });
+    const ctx = ghCtx(calls);
+    const first = await poll(src, ctx);
+    expect(first.map((l) => l.externalId)).toEqual(['greenhouse:acme:2']);
+    expect(calls.filter((u) => u.includes('/jobs/1?'))).toHaveLength(0);
+    const second = await poll(src, ctx);
+    expect(second.map((l) => l.externalId)).toEqual(['greenhouse:acme:1']);
+    expect(calls.filter((u) => u.includes('/jobs/1?'))).toHaveLength(1);
+    expect(calls.filter((u) => u.includes('/jobs/2?'))).toHaveLength(1);
+  });
+
+  it('keeps a listed job active when only its detail read fails', async () => {
+    const runtime = makeTestRuntime();
+    const source = await runtime.store.createSource({
+      kind: 'ats', title: 'Acme GH fail', config: { provider: 'greenhouse', companies: ['acme=Acme'], perPoll: 5, perCompany: 10, vendorPaceMs: 0, detailCap: 10 },
+    });
+    await runtime.store.insertLead({
+      id: 'lead-1', sourceId: source.id, type: 'job', title: 'Role 1', text: 'Build things.',
+      url: 'https://boards.greenhouse.io/acme/jobs/1', externalId: 'greenhouse:acme:1',
+      fingerprint: 'fp-1', titleKey: 'role-1', status: 'new', score: 50, reasons: [], skills: [],
+      createdAt: NOW.toISOString(),
+    } as never);
+    const ctx: PollContext = {
+      fetchImpl: (async (url: unknown) => {
+        const u = String(url);
+        if (u.includes('content=false')) {
+          return new Response(JSON.stringify({ jobs: [
+            { id: 1, title: 'Role 1', absolute_url: 'https://boards.greenhouse.io/acme/jobs/1', location: { name: 'Remote' }, first_published: FRESH, updated_at: { absolute_time: FRESH } },
+            { id: 2, title: 'Role 2', absolute_url: 'https://boards.greenhouse.io/acme/jobs/2', location: { name: 'Remote' }, first_published: FRESH2, updated_at: { absolute_time: FRESH2 } },
+          ] }), { status: 200 });
+        }
+        if (u.includes('/jobs/1?')) return new Response('boom', { status: 500 });
+        const id = Number(u.match(/jobs\/(\d+)/)?.[1]);
+        const updated = id === 2 ? FRESH2 : FRESH;
+        return new Response(JSON.stringify({
+          id, title: `Role ${id}`, absolute_url: `https://boards.greenhouse.io/acme/jobs/${id}`,
+          location: { name: 'Remote' }, first_published: updated, updated_at: updated, content: '<p>Build things.</p>',
+        }), { status: 200 });
+      }) as unknown as typeof fetch,
+      userAgent: 'test', timeoutMs: 5000, now: () => NOW, logger, ghostCheck: true, store: runtime.store,
+    };
+    await poll(source, ctx);
+    expect((await runtime.store.getLead('lead-1'))?.state).toBe('active');
+  });
+
   it('feeds the exact board id set to ghost-job diffing', async () => {
     const runtime = makeTestRuntime();
     const source = await runtime.store.createSource({
