@@ -49,6 +49,10 @@ export interface ExtractProviderPool {
   current(): ExtractProvider | undefined;
   /** Park a dead provider; current() skips it until the cooldown passes. */
   park(provider: ExtractProvider, status: number, reason?: string): void;
+  /** Put one provider on a short 429 pause; current() skips it until the pause passes. */
+  pause(provider: ExtractProvider, ms: number): void;
+  /** Milliseconds until the soonest rate-limited provider can be tried, or undefined when none is. */
+  rateLimitWaitMs(): number | undefined;
   /** Status that parked the most recent provider — the batch's stop reason when all are parked. */
   parkedStatus(): number | undefined;
   /** The most recent park, for the log and /health. */
@@ -63,16 +67,23 @@ export function newExtractProviders(env: Env, now: () => number = Date.now): Ext
   const providers = extractProviders(env);
   const cooldownMs = (env.RADAR_EXTRACT_PROVIDER_COOLDOWN_MIN ?? 60) * 60_000;
   const parkedUntil = new Map<string, number>();
+  const rateLimitedUntil = new Map<string, number>();
   let last: ParkedProvider | undefined;
   return {
     size: providers.length,
     current() {
       const at = now();
       for (const provider of providers) {
-        const until = parkedUntil.get(identity(provider));
+        const id = identity(provider);
+        const rateLimited = rateLimitedUntil.get(id);
+        if (rateLimited !== undefined) {
+          if (rateLimited > at) continue;
+          rateLimitedUntil.delete(id);
+        }
+        const until = parkedUntil.get(id);
         if (until === undefined) return provider;
         if (until <= at) {
-          parkedUntil.delete(identity(provider));
+          parkedUntil.delete(id);
           return provider;
         }
       }
@@ -81,6 +92,26 @@ export function newExtractProviders(env: Env, now: () => number = Date.now): Ext
     park(provider, status, reason) {
       parkedUntil.set(identity(provider), now() + cooldownMs);
       last = { provider, status, ...(reason ? { reason } : {}) };
+    },
+    pause(provider, ms) {
+      const id = identity(provider);
+      const at = now();
+      rateLimitedUntil.set(id, Math.max(rateLimitedUntil.get(id) ?? 0, at + ms));
+    },
+    rateLimitWaitMs() {
+      const at = now();
+      let wait: number | undefined;
+      for (const provider of providers) {
+        const until = rateLimitedUntil.get(identity(provider));
+        if (until === undefined) continue;
+        if (until <= at) {
+          rateLimitedUntil.delete(identity(provider));
+          continue;
+        }
+        const remaining = until - at;
+        if (wait === undefined || remaining < wait) wait = remaining;
+      }
+      return wait;
     },
     parkedStatus() {
       return last?.status;

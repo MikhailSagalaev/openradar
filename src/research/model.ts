@@ -437,13 +437,22 @@ export async function extractBatchWithModel(
     if (!deps.providers || deps.providers.size === 0) return await tryProvider();
     for (;;) {
       const provider = deps.providers.current();
-      if (!provider) throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402, deps.providers.lastPark()?.reason);
+      if (!provider) {
+        const wait = deps.providers.rateLimitWaitMs();
+        if (wait !== undefined) throw new GigachatBusyError('chat', wait);
+        throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402, deps.providers.lastPark()?.reason);
+      }
       try {
         return await tryProvider(provider);
       } catch (error) {
         if (error instanceof ExtractStoppedError) {
           deps.providers.park(provider, error.status, error.reason);
           deps.logger.warn('extract provider parked, rotating', { baseUrl: provider.baseUrl, status: error.status, reason: error.reason });
+          continue;
+        }
+        if (error instanceof GigachatBusyError && deps.providers.size > 1) {
+          deps.providers.pause(provider, error.retryAfterMs);
+          deps.logger.warn('extract provider rate-limited, rotating', { baseUrl: provider.baseUrl, retryAfterMs: error.retryAfterMs });
           continue;
         }
         throw error;
@@ -499,14 +508,22 @@ export async function extractWithModel(
     if (gigachatOnly || !deps.providers || deps.providers.size === 0) return await tryProvider();
     for (;;) {
       const provider = deps.providers.current();
-      // Every provider is parked: stop the batch with the status that killed the last one.
-      if (!provider) throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402, deps.providers.lastPark()?.reason);
+      if (!provider) {
+        const wait = deps.providers.rateLimitWaitMs();
+        if (wait !== undefined) throw new GigachatBusyError('chat', wait);
+        throw new ExtractStoppedError(deps.providers.parkedStatus() ?? 402, deps.providers.lastPark()?.reason);
+      }
       try {
         return await tryProvider(provider);
       } catch (error) {
         if (error instanceof ExtractStoppedError) {
           deps.providers.park(provider, error.status, error.reason);
           deps.logger.warn('extract provider parked, rotating', { baseUrl: provider.baseUrl, status: error.status, reason: error.reason });
+          continue;
+        }
+        if (error instanceof GigachatBusyError && deps.providers.size > 1) {
+          deps.providers.pause(provider, error.retryAfterMs);
+          deps.logger.warn('extract provider rate-limited, rotating', { baseUrl: provider.baseUrl, retryAfterMs: error.retryAfterMs });
           continue;
         }
         throw error;

@@ -105,6 +105,24 @@ describe('the provider pool', () => {
     expect(pool.current()).toEqual(dead);
     expect(pool.parkedCount()).toBe(0);
   });
+
+  it('pauses a rate-limited provider and reports the nearest retry', () => {
+    let at = 1_000_000;
+    const env = testEnv(envWith([dead, live]) as never);
+    const pool = newExtractProviders(env, () => at);
+    pool.pause(dead, 30_000);
+    expect(pool.current()).toEqual(live);
+    expect(pool.rateLimitWaitMs()).toBe(30_000);
+    pool.pause(live, 10_000);
+    expect(pool.current()).toBeUndefined();
+    expect(pool.rateLimitWaitMs()).toBe(10_000);
+    at += 10_000;
+    expect(pool.current()).toEqual(live);
+    expect(pool.rateLimitWaitMs()).toBe(20_000);
+    at += 20_000;
+    expect(pool.current()).toEqual(dead);
+    expect(pool.rateLimitWaitMs()).toBeUndefined();
+  });
 });
 
 describe('rotating providers in a batch', () => {
@@ -141,6 +159,38 @@ describe('rotating providers in a batch', () => {
     const again = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
     expect(again.stopped).toBe(401);
     expect(calls.length).toBe(0);
+  });
+
+  it('a rate-limited endpoint pauses for a while and hands the post to the next', async () => {
+    const runtime = await withLead(envWith([dead, live]));
+    const { calls, fetchImpl } = fetchByHost(new Map([['https://dead.test', 429]]));
+    const providers = newExtractProviders(runtime.env);
+    const summary = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
+    expect(summary).toMatchObject({ asked: 1, saved: 1, failed: 0 });
+    expect(summary.pausedMs).toBeUndefined();
+    expect(calls).toEqual(['https://dead.test/v1/chat/completions', 'https://live.test/v1/chat/completions']);
+    await runtime.store.insertLead({
+      id: 'm2', sourceId: (await runtime.store.listSources())[0]!.id, type: 'gig', title: 'Нужен сайт', text: 'Лендинг, бюджет 20 тысяч',
+      fingerprint: 'fm2', titleKey: 'km2', status: 'new', score: 50, reasons: [], skills: [], createdAt: new Date().toISOString(),
+    } as never);
+    calls.length = 0;
+    const second = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
+    expect(second.saved).toBe(1);
+    expect(calls).toEqual(['https://live.test/v1/chat/completions']);
+  });
+
+  it('pauses for the shortest wait when every endpoint is rate-limited', async () => {
+    const runtime = await withLead(envWith([dead, live]));
+    const { calls, fetchImpl } = fetchByHost(new Map([['https://dead.test', 429], ['https://live.test', 429]]));
+    const providers = newExtractProviders(runtime.env);
+    const summary = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
+    expect(summary.stopped).toBeUndefined();
+    expect(summary.pausedMs).toBeGreaterThan(0);
+    expect(calls).toHaveLength(2);
+    calls.length = 0;
+    const second = await runModelExtraction({ ...runtime, logger, fetchImpl, providers }, { limit: 10, pauseMs: 0 });
+    expect(second.pausedMs).toBeGreaterThan(0);
+    expect(calls).toHaveLength(0);
   });
 
   it('a 429 pauses the batch but does not park the endpoint', async () => {

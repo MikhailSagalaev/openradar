@@ -25,6 +25,8 @@ export const MAX_BACKOFF_FACTOR = 8;
 export const MAX_BACKOFF_INTERVAL_SEC = 6 * 3600;
 /** The interval a failing source with no interval of its own backs off from. */
 export const DEFAULT_ERROR_BASE_INTERVAL_SEC = 300;
+/** The longest quiet sources are stretched to, whatever their base interval. */
+export const QUIET_MAX_INTERVAL_SEC = 4 * 3600;
 
 const DAY_MS = 86_400_000;
 
@@ -71,6 +73,18 @@ export function pollBackoffFactor(health?: Pick<SourceHealth, 'failedInRow' | 'l
     return MAX_BACKOFF_FACTOR;
   }
   return 4;
+}
+
+/**
+ * Poll backoff multiplier for a source that answers but inserts nothing: six empty polls
+ * start stretching the interval, then every further threshold doubles it up to 16×.
+ */
+export function quietBackoffFactor(emptyPollsInRow: number): number {
+  if (emptyPollsInRow < 6) return 1;
+  if (emptyPollsInRow < 15) return 2;
+  if (emptyPollsInRow < 30) return 4;
+  if (emptyPollsInRow < 60) return 8;
+  return 16;
 }
 
 /**

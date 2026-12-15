@@ -674,32 +674,48 @@ async function greenhouseLight(
   since: string,
   vendorKey: string,
   paceMs: number,
+  detailBudget: { remaining: number; endsAt: number },
 ): Promise<{ leads: RawLead[]; present: Set<string> }> {
   const boardUrl = `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}`;
   const jobs = (JSON.parse(await fetchBoard(ctx, `${boardUrl}/jobs?content=false`)) as { jobs?: GreenhouseJob[] })
     .jobs?.filter((j) => j.id && j.title?.trim()) ?? [];
   const prev = boardLight.get(`${source.id}:${slug}`);
-  const next = new Map<string, string>();
-  for (const j of jobs) next.set(String(j.id), greenhouseUpdatedAt(j));
-  const changed = jobs
-    .filter((j) => (prev ? prev.get(String(j.id)) !== next.get(String(j.id)) : greenhouseUpdatedAt(j) >= since))
+  const known = new Map<string, string>();
+  const pending: GreenhouseJob[] = [];
+  const listedIds = new Set<string>();
+  for (const j of jobs) {
+    const id = String(j.id);
+    listedIds.add(`greenhouse:${slug}:${id}`);
+    const updated = greenhouseUpdatedAt(j);
+    if (prev?.get(id) === updated) {
+      known.set(id, updated);
+    } else if (updated >= since) {
+      pending.push(j);
+    } else {
+      known.set(id, updated);
+    }
+  }
+  const changed = pending
     .sort((a, b) => greenhouseUpdatedAt(b).localeCompare(greenhouseUpdatedAt(a)))
     .slice(0, perCompany);
   const leads: RawLead[] = [];
   // A cold cache reads every fresh job of a board: one by one, a big board held a poll for
-  // minutes. A few in flight at once, with the shared vendor clock still spacing the starts.
+  // minutes. A few in flight at once, with the shared vendor clock still spacing the starts,
+  // and a per-poll cap and wall-clock budget so a huge board cannot hold a tick open.
   const workers = Math.min(changed.length, GREENHOUSE_DETAIL_CONCURRENCY);
   const readDetails = async (worker: number): Promise<void> => {
     for (let index = worker; index < changed.length; index += workers) {
       const j = changed[index]!;
+      if (detailBudget.remaining <= 0 || Date.now() >= detailBudget.endsAt) break;
+      detailBudget.remaining--;
       try {
         if (vendorOk.get(vendorKey) !== false) await vendorWait(vendorKey, paceMs);
         const detail = JSON.parse(await fetchBoard(ctx, `${boardUrl}/jobs/${j.id}?questions=false`)) as GreenhouseJob;
         leads.push(...fromGreenhouse(source, slug, name, JSON.stringify({ jobs: [detail] })));
         vendorOk.set(vendorKey, true);
+        known.set(String(j.id), greenhouseUpdatedAt(j));
       } catch (error) {
         vendorOk.set(vendorKey, false);
-        next.delete(String(j.id)); // retry on the next rotation
         ctx.logger.warn('Greenhouse job detail failed, will retry next rotation', {
           provider: 'greenhouse', slug, id: j.id, error: error instanceof Error ? error.message : String(error),
         });
@@ -707,8 +723,8 @@ async function greenhouseLight(
     }
   };
   await Promise.all(Array.from({ length: workers }, (_, worker) => readDetails(worker)));
-  boardLight.set(`${source.id}:${slug}`, next);
-  return { leads, present: new Set(next.keys()) };
+  boardLight.set(`${source.id}:${slug}`, known);
+  return { leads, present: listedIds };
 }
 
 async function fetchBoard(ctx: PollContext, url: string): Promise<string> {
@@ -819,6 +835,12 @@ export const atsSource: SourceAdapter = {
     const timeoutMs = Math.min(Math.max(1000, Number(source.config.timeoutMs) || ctx.timeoutMs), 120_000);
     const boardCtx = { ...ctx, timeoutMs };
 
+    const configuredCap = Number(source.config.detailCap ?? 200);
+    const detailCap = Number.isFinite(configuredCap) ? Math.max(0, Math.min(Math.floor(configuredCap), 1000)) : 200;
+    const configuredBudget = Number(source.config.detailBudgetMs ?? 90_000);
+    const detailBudgetMs = Number.isFinite(configuredBudget) ? Math.max(0, Math.min(Math.floor(configuredBudget), 600_000)) : 90_000;
+    const detailBudget = { remaining: detailCap, endsAt: Date.now() + detailBudgetMs };
+
     const leads: RawLead[] = [];
     const hour = Math.floor(ctx.now().getTime() / 3_600_000);
     // Ghost-job detection (plan 021B): diff each fully-read board against the store.
@@ -846,7 +868,7 @@ export const atsSource: SourceAdapter = {
           parsed = read.leads;
           present = read.present;
         } else if (provider === 'greenhouse' && source.config.lightPoll !== false) {
-          const read = await greenhouseLight(source, slug, name, boardCtx, perCompany, since, vendorKey, paceMs);
+          const read = await greenhouseLight(source, slug, name, boardCtx, perCompany, since, vendorKey, paceMs, detailBudget);
           parsed = read.leads;
           present = read.present;
         } else {

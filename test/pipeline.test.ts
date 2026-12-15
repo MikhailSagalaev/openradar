@@ -492,6 +492,65 @@ describe('ingest pipeline', () => {
     await runtime.store.close();
   });
 
+  it('backs a source off after six empty polls', async () => {
+    const { pollAll } = await import('../src/pipeline/poll.ts');
+    const runtime = makeTestRuntime();
+    runtime.sources.register({
+      kind: 'quiet-board',
+      access: 'official',
+      description: 'test adapter',
+      risks: [],
+      defaultPollIntervalSec: 0,
+      poll: async () => [],
+    });
+    await runtime.store.createSource({ kind: 'quiet-board', title: 'Quiet', config: {} });
+    const deps = {
+      store: runtime.store,
+      sinks: runtime.sinks,
+      logger: runtime.logger,
+      env: runtime.env,
+      sources: runtime.sources,
+      fetchImpl: async () => new Response('{}', { status: 200 }),
+    };
+    for (let i = 0; i < 6; i++) expect(await pollAll(deps)).toHaveLength(1);
+    expect(await pollAll(deps)).toHaveLength(0);
+    await runtime.store.close();
+  });
+
+  it('resets the quiet streak once a poll brings a lead', async () => {
+    const { pollAll } = await import('../src/pipeline/poll.ts');
+    const runtime = makeTestRuntime();
+    let polls = 0;
+    runtime.sources.register({
+      kind: 'quiet-reset',
+      access: 'official',
+      description: 'test adapter',
+      risks: [],
+      defaultPollIntervalSec: 0,
+      poll: async () => {
+        polls++;
+        if (polls !== 6) return [];
+        return [{ sourceId: '', title: 'Вакансия', text: 'Вакансия разработчика, 200 000 ₽, удалённо', url: 'https://example.com/vacancy/1' }];
+      },
+    });
+    await runtime.store.createSource({ kind: 'quiet-reset', title: 'Reset', config: {} });
+    const deps = {
+      store: runtime.store,
+      sinks: runtime.sinks,
+      logger: runtime.logger,
+      env: runtime.env,
+      sources: runtime.sources,
+      fetchImpl: async () => new Response('{}', { status: 200 }),
+    };
+    for (let i = 0; i < 5; i++) expect(await pollAll(deps)).toHaveLength(1);
+    const sixth = await pollAll(deps);
+    expect(sixth).toHaveLength(1);
+    expect(sixth[0]!.inserted).toBe(1);
+    expect(await pollAll(deps)).toHaveLength(1);
+    expect(polls).toBe(7);
+    await runtime.store.close();
+  });
+
   it('respects a source interval and a run deadline', async () => {
     const { pollAll } = await import('../src/pipeline/poll.ts');
     const runtime = makeTestRuntime();
