@@ -366,4 +366,36 @@ describe('subscription routes', () => {
     await runtime.store.close();
   });
 
+  it('hands out a Telegram link code as soon as a subscription is created for an unlinked account', async () => {
+    const runtime = makeTestRuntime({ TELEGRAM_BOT_TOKEN: 'bot-token', RADAR_SUBSCRIPTION_BOT: true, RADAR_PUBLIC_READ: true });
+    const ctrl = new AbortController();
+    runtime.fetchImpl = (async (url: string) => {
+      const endpoint = String(url).split('/').pop();
+      if (endpoint === 'getMe') {
+        return new Response(JSON.stringify({ ok: true, result: { username: 'openradarsbot' } }), { status: 200 });
+      }
+      if (endpoint === 'getUpdates') {
+        ctrl.abort();
+        return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }) as typeof fetch;
+    await startSubscriptionBot(runtime, ctrl.signal);
+    const app = createApp(runtime);
+    const session = await makeUserSession(runtime);
+
+    const created = await app.request('/subscriptions', post('/subscriptions', session, { skill: 'Python', remote: '1', default_language: 'ru' }));
+    expect(created.status).toBe(200);
+    const html = await created.text();
+    expect(html).toContain('Подписка создана');
+    expect(html).toContain('tg://resolve?domain=openradarsbot&amp;start=');
+    expect(html).toContain('https://t.me/openradarsbot?start=');
+
+    // Repeating the same follow keeps the card: without a linked chat the subscription cannot deliver.
+    const again = await app.request('/subscriptions', post('/subscriptions', session, { skill: 'Python', remote: '1', default_language: 'ru' }));
+    expect(again.status).toBe(200);
+    expect(await again.text()).toContain('tg://resolve?domain=openradarsbot&amp;start=');
+    await runtime.store.close();
+  });
+
 });

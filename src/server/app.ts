@@ -1110,6 +1110,14 @@ async function createSubscriptionFor(
 /** Username of the hub's subscription bot, for t.me links; set when the bot is set up. */
 let subscriptionBotUsername: string | undefined;
 
+/** One-hour code the bot accepts in «/start <code>» to link a private chat to the account. */
+async function issueTelegramLinkCode(runtime: Runtime, userId: number): Promise<string | undefined> {
+  if (!subscriptionBotUsername || !runtime.store.setTelegramLinkCode) return undefined;
+  const code = randomBytes(18).toString('base64url');
+  await runtime.store.setTelegramLinkCode(userId, code, new Date(Date.now() + 60 * 60_000).toISOString());
+  return code;
+}
+
 /**
  * Starts the subscription bot (RADAR_SUBSCRIPTION_BOT): learns its name, then long-polls its
  * messages until `signal` aborts. Telegram over a proxy can be slow to answer, so a failed start
@@ -2089,7 +2097,7 @@ ${jsonForScript({
   };
 
   /** The profile page; `agentToken` / `telegramLinkCode` are shown once when just issued. */
-  const renderProfile = async (c: Context, extra: { agentToken?: string; telegramLinkCode?: string } = {}): Promise<string> => {
+  const renderProfile = async (c: Context, extra: { agentToken?: string; telegramLinkCode?: string; notice?: string } = {}): Promise<string> => {
     const viewer = await viewerFromRequest(c, runtime);
     const participant = viewer.pubkey ? await runtime.store.getParticipant(viewer.pubkey) : null;
     const { admin: _admin, ...delays } = runtime.access.delays;
@@ -2144,7 +2152,7 @@ ${jsonForScript({
               botAvailable: Boolean(subscriptionBotUsername),
               botUsername: subscriptionBotUsername,
               linkCode: extra.telegramLinkCode,
-              notice: c.req.query('subscriptions') ?? undefined,
+              notice: extra.notice ?? c.req.query('subscriptions') ?? undefined,
             }
           : undefined,
         telegram: viewer.userId && runtime.env.RADAR_USER_TELEGRAM && runtime.store.listTelegramAccounts
@@ -2221,6 +2229,16 @@ ${jsonForScript({
     if (!user) return c.redirect('/login?returnTo=/');
     if (!runtime.store.createSubscription || !runtime.store.listSubscriptions) return c.text('Subscriptions are not supported by this store', 501);
     const result = await createSubscriptionFor(runtime, user.id, savedFiltersFrom(await c.req.parseBody()));
+    // A Telegram subscription without a linked chat never delivers. Rather than a redirect
+    // that hides the link button behind another click, hand out the code right away and show
+    // the «Open in Telegram» card on the profile the user lands on.
+    if ((result.status === 'created' || result.status === 'exists') && !(await runtime.store.getTelegramChat?.(user.id))) {
+      const code = await issueTelegramLinkCode(runtime, user.id);
+      if (code) {
+        c.header('Cache-Control', 'no-store');
+        return c.html(await renderProfile(c, { telegramLinkCode: code, notice: result.status }));
+      }
+    }
     return c.redirect(`/me?subscriptions=${result.status}#subscriptions`);
   });
 
@@ -2273,9 +2291,8 @@ ${jsonForScript({
   app.post('/me/telegram', rateLimit({ windowMs: 60_000, max: 20, onLimit: (c) => c.redirect('/me?subscriptions=rate_limited#subscriptions') }), async (c) => {
     const user = await currentUser(c, runtime);
     if (!user) return c.redirect('/login?returnTo=/me');
-    if (!subscriptionBotUsername || !runtime.store.setTelegramLinkCode) return c.redirect('/me?subscriptions=no_bot#subscriptions');
-    const code = randomBytes(18).toString('base64url');
-    await runtime.store.setTelegramLinkCode(user.id, code, new Date(Date.now() + 60 * 60_000).toISOString());
+    const code = await issueTelegramLinkCode(runtime, user.id);
+    if (!code) return c.redirect('/me?subscriptions=no_bot#subscriptions');
     c.header('Cache-Control', 'no-store');
     return c.html(await renderProfile(c, { telegramLinkCode: code }));
   });
