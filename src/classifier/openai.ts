@@ -1,6 +1,7 @@
 import type { Classifier, ClassifierInput, Env, Logger } from '../core/types.ts';
 
 interface ChatCompletionResponse {
+  model?: string;
   choices?: Array<{ message?: { content?: string } }>;
 }
 
@@ -94,6 +95,14 @@ export class OpenAiClassifier implements Classifier {
       }
 
       const payload = (await response.json()) as ChatCompletionResponse;
+      const reportedModel = asString(payload.model);
+      const requestedModel = this.env.OPENAI_MODEL;
+      if (reportedModel && requestedModel && reportedModel !== requestedModel) {
+        this.logger.warn('LLM classifier answered with a substituted model', {
+          requested: requestedModel,
+          actual: reportedModel,
+        });
+      }
       const content = payload.choices?.[0]?.message?.content;
       if (!content) return null;
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.92.62
+
+- **FreeAI as an optional extraction and classifier provider** (`docs/LOCAL_LLM.md`, `.env.example`): the free OpenAI-compatible gateway works through the existing `RADAR_EXTRACT_PROVIDER=openai` path — `auto/coding:free` primary, `cheaperinference/subq-savant-1.4` fallback, 60 posts/hour, shadow mode by default. Limits are documented: 100 requests/min per account, temporary promo until 2026-12-15, silent model substitution, `zero_data_retention=false`.
+- **Model provenance from `response.model`**: extraction stores the model that actually answered (the router may substitute it) and logs a warning on a mismatch; the classifier logs the same warning. Stored facts stay compatible.
+- **Cascade fallback on transient failures**: a timeout, network error or HTTP 5xx on the primary model now tries the next id in `RADAR_EXTRACT_FALLBACK_MODEL`; if every model is unreachable the post stays queued and the existing pause still applies. `401/402/403/404/410` and `429` behave as before.
+- **Time-independent lead-card test**: `renderLeadPage` accepts an optional `now`, and the test passes its fixed clock so `noindex`/`JobPosting` assertions no longer expire as wall-clock time passes.
+
 ## 0.92.61
 
 - **Greenhouse board details are read a few at a time** (`src/sources/ats.ts`): a cold cache read every fresh job of a board one after another — 278 details held a poll for 494 s on production and pushed the whole run past its deadline, leaving 107 sources for the next tick. Up to four detail reads are in flight now, while the shared vendor clock still spaces their starts (`vendorWait` reserves the slot before sleeping, so parallel callers keep the pace).

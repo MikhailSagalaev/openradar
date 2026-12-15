@@ -44,6 +44,57 @@ RADAR_EXTRACT_PER_HOUR=40
 - Классификатор (`RADAR_LLM_ENABLED`) спрашивает модель о каждом принятом лиде — это
   тысячи запросов в сутки; сверяйтесь с лимитами своего провайдера.
 
+## FreeAI (бесплатный OpenAI-совместимый шлюз)
+
+Основан на том же OpenAI-совместимом пути (`RADAR_EXTRACT_PROVIDER=openai`). Ключ держите
+в локальном `.env` (он в `.gitignore`) или в переменных окружения, не в репозитории.
+
+```bash
+RADAR_EXTRACT_ENABLED=true
+RADAR_EXTRACT_PROVIDER=openai
+OPENAI_BASE_URL=https://www.freeai.com/api/v1
+OPENAI_API_KEY=fai_...
+RADAR_EXTRACT_MODEL=auto/coding:free
+RADAR_EXTRACT_FALLBACK_MODEL=cheaperinference/subq-savant-1.4
+RADAR_EXTRACT_PER_HOUR=60
+RADAR_EXTRACT_APPLY=false
+```
+
+Классификатор — только на локальном узле, не на общем хабе:
+
+```bash
+RADAR_LLM_ENABLED=true
+OPENAI_MODEL=auto/coding:free
+RADAR_LLM_TIMEOUT_MS=20000   # FreeAI отвечает за 5–8 с; 8 с по умолчанию впритык
+```
+
+Проверенные модели: `auto/coding:free` (сейчас роутится в `cheaperinference/muse-ember-1.1`)
+и `cheaperinference/muse-ember-1.1` проходят и `json_object`, и `json_schema` strict за 5–8 с;
+`cheaperinference/subq-savant-1.4` годится как fallback. Другие доступные id:
+`cheaperinference/nemotron-3.5-lightning-free`, `cheaperinference/flint-v1.1`,
+`cheaperinference/beam-contributor`, `cheaperinference/glyph-cluster`, `auto/chat:free`,
+`auto/reasoning:free`, `cheaperinference/toolcall` (часть из них на полных промптах выходит
+за 30 с).
+
+Ограничения и риски:
+
+- **100 запросов в минуту на аккаунт**, суточного лимита нет. При 429 пачка, как и раньше,
+  встаёт на паузу по `Retry-After`.
+- **Бесплатность временная**: промо Muse Ember 1.1 действует до 15.12.2026; после этого
+  доступность и цены могут измениться.
+- **Тихая подмена модели**: роутер может ответить другой моделью, чем запрошено (например,
+  `subq-savant-1.4` на классификаторе иногда отвечает `muse-ember-1.1`). Фактическое имя
+  берётся из поля `model` ответа, сохраняется в `metadata.model.model` как провенанс и
+  логируется warn при расхождении с запрошенным.
+- **`zero_data_retention=false`**: тексты постов уходят третьей стороне; не отправляйте туда
+  приватные источники без согласия владельца.
+- **Классификатор на хабе не включать** без ограничения RPM: он спрашивает модель о каждом
+  принятом лиде, делит тот же лимит 100 RPM на аккаунт и может выжечь квоту соседним
+  задачам извлечения.
+- При временных сбоях (таймаут, сеть, HTTP 5xx) пробуется следующий id каскада; если
+  недоступны все, пост остаётся в очереди, а после двух сбоев подряд очередь ждёт 5 минут.
+  Постоянный отказ (HTTP 200 с непригодным JSON) снимает пост с очереди как раньше.
+
 ## Ротация провайдеров извлечения
 
 Эндпоинты можно перечислить пулом `RADAR_EXTRACT_PROVIDERS` (JSON-массив): они пробуются
