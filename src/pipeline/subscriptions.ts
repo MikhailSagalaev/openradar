@@ -12,7 +12,7 @@ import {
   type SubscriptionRecord,
 } from '../core/subscriptions.ts';
 import type { Env, Lead, Logger } from '../core/types.ts';
-import { getProxyAgent } from '../net/proxy.ts';
+import { getProxyAgent, selectProxyUrl } from '../net/proxy.ts';
 import { matchesSavedFilters } from '../server/filters.ts';
 import { escapeHtml } from '../core/text.ts';
 
@@ -60,7 +60,7 @@ export async function telegramApi(
     signal: AbortSignal.timeout(timeoutMs),
   };
   const url = `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`;
-  const proxy = env.RADAR_PROXY_URL?.trim();
+  const proxy = selectProxyUrl(env.RADAR_PROXY_URL?.trim() ?? '');
   const response = proxy
     ? ((await undiciFetch(url, { ...init, dispatcher: getProxyAgent(proxy) })) as unknown as Response)
     : await fetchImpl(url, init);
