@@ -106,6 +106,8 @@ export interface LeadPageData {
   expired?: boolean;
   /** Feed age limits. Omitted renders use the same defaults as the process (14 / 30 days). */
   indexEnv?: TtlEnv;
+  /** Current instant for indexability checks. Omitted uses the wall clock. */
+  now?: Date;
   /** Guest visibility, including the delay. Omitted renders use node mode (no delay). */
   access?: AccessPolicy;
   /** Other addresses where the same post was seen (migration 027). */
@@ -4228,11 +4230,12 @@ ${renderSimilarLinks(similar, lang)}`;
   // isIndexable decision drops JobPosting, so the markup cannot outlive the page.
   const ttlEnv = data.indexEnv ?? DEFAULT_TTL_ENV;
   const access = data.access ?? NODE_INDEX_POLICY;
+  const now = data.now?.getTime();
   const indexable = isIndexable({
     ...lead,
     sourceKind: source?.kind,
     atsCompanies: atsCompaniesFromConfig(source?.kind, source?.config),
-  }, ttlEnv, access) && !data.expired;
+  }, ttlEnv, access, now) && !data.expired;
   const closedCard = !indexable || Boolean(data.expired);
   const canonical = publicBaseUrl ? `${publicBaseUrl}/leads/${encodeURIComponent(lead.id)}` : undefined;
   const imageUrl = publicBaseUrl ? `${publicBaseUrl}${leadOgImagePath(lead, lang, closedCard)}` : undefined;
@@ -4244,6 +4247,7 @@ ${renderSimilarLinks(similar, lang)}`;
       baseUrl: publicBaseUrl,
       title: leadTitle(lead) || lead.title,
       source,
+      ...(now !== undefined ? { now } : {}),
     })
     : undefined;
   // Freelance orders have no JobPosting twin: schema.org Demand says what a client wants,

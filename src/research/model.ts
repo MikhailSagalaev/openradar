@@ -228,7 +228,14 @@ export function extractionEnabled(env: Env): boolean {
 }
 
 interface ChatResponse {
+  model?: string;
   choices?: Array<{ message?: { content?: string } }>;
+}
+
+/** The model named in the response, or the requested one when the host omits the field. */
+function reportedModel(payload: ChatResponse, requested: string): string {
+  const reported = typeof payload.model === 'string' ? payload.model.trim() : '';
+  return reported || requested;
 }
 
 function responseFormat(gigachat: boolean, useSchema: boolean, schema?: Record<string, unknown>): Record<string, unknown> {
@@ -251,7 +258,7 @@ async function askModel(
   deps: { env: Env; logger: Logger; fetchImpl: typeof fetch; dispatcher?: unknown },
   useSchema: boolean,
   provider?: ExtractProvider,
-): Promise<ModelFacts | undefined> {
+): Promise<{ facts: ModelFacts; model: string } | undefined> {
   const { env } = deps;
   const gigachat = env.RADAR_EXTRACT_PROVIDER === 'gigachat' || provider?.gigachat === true;
   const controller = new AbortController();
@@ -294,8 +301,12 @@ async function askModel(
       deps.logger.warn('model extraction HTTP error', { status: response.status, model, body: (await response.text().catch(() => '')).slice(0, 200) });
       return undefined;
     }
-    const content = ((await response.json()) as ChatResponse).choices?.[0]?.message?.content;
-    return content ? parseModelAnswer(content) : undefined;
+    const payload = (await response.json()) as ChatResponse;
+    const reported = reportedModel(payload, model);
+    if (reported !== model) deps.logger.warn('model extraction answered with a substituted model', { requested: model, actual: reported });
+    const content = payload.choices?.[0]?.message?.content;
+    const facts = content ? parseModelAnswer(content) : undefined;
+    return facts ? { facts, model: reported } : undefined;
   } finally {
     clearTimeout(timer);
   }
@@ -323,7 +334,7 @@ async function askModelBatch(
   deps: { env: Env; logger: Logger; fetchImpl: typeof fetch; dispatcher?: unknown },
   useSchema: boolean,
   provider?: ExtractProvider,
-): Promise<(ModelFacts | undefined)[] | undefined> {
+): Promise<{ results: (ModelFacts | undefined)[]; model: string } | undefined> {
   const { env } = deps;
   const gigachat = provider?.gigachat === true || env.RADAR_EXTRACT_PROVIDER === 'gigachat';
   const controller = new AbortController();
@@ -363,8 +374,12 @@ async function askModelBatch(
       deps.logger.warn('batch extraction HTTP error', { status: response.status, model, body: (await response.text().catch(() => '')).slice(0, 200) });
       return undefined;
     }
-    const content = ((await response.json()) as ChatResponse).choices?.[0]?.message?.content;
-    return content ? parseModelBatch(content, leads.length) : undefined;
+    const payload = (await response.json()) as ChatResponse;
+    const reported = reportedModel(payload, model);
+    if (reported !== model) deps.logger.warn('batch extraction answered with a substituted model', { requested: model, actual: reported });
+    const content = payload.choices?.[0]?.message?.content;
+    const results = content ? parseModelBatch(content, leads.length) : undefined;
+    return results ? { results, model: reported } : undefined;
   } finally {
     clearTimeout(timer);
   }
@@ -396,10 +411,26 @@ export async function extractBatchWithModel(
     const dispatcher = !injected && proxyUrl ? getProxyAgent(proxyUrl) : undefined;
     const fetchImpl = injected ?? (gigachat ? gigachatFetch : (dispatcher ? (undiciFetch as unknown as typeof fetch) : fetch));
     const callDeps = { env, logger: deps.logger, fetchImpl, dispatcher };
+    let permanent = false;
+    let unreachable: ExtractUnreachableError | undefined;
     for (const model of cascadeFor(provider)) {
-      const results = await askModelBatch(leads, model, callDeps, true, provider);
-      if (results) return { results, model };
+      try {
+        const answer = await askModelBatch(leads, model, callDeps, true, provider);
+        if (answer) return answer;
+        permanent = true;
+      } catch (error) {
+        if (error instanceof ExtractStoppedError || error instanceof GigachatBusyError) throw error;
+        // A timeout, network or 5xx failure on the primary: try the next model in the cascade.
+        if (error instanceof ExtractUnreachableError) {
+          unreachable = error;
+          continue;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        deps.logger.warn('batch extraction request failed', { model, error: message });
+        unreachable = new ExtractUnreachableError(message);
+      }
     }
+    if (unreachable && !permanent) throw unreachable;
     return undefined;
   };
   try {
@@ -441,10 +472,26 @@ export async function extractWithModel(
     const dispatcher = (!gigachat && !injected && proxyUrl) ? getProxyAgent(proxyUrl) : undefined;
     const fetchImpl = injected ?? (gigachat ? gigachatFetch : (dispatcher ? (undiciFetch as unknown as typeof fetch) : fetch));
     const callDeps = { env, logger: deps.logger, fetchImpl, dispatcher };
+    let permanent = false;
+    let unreachable: ExtractUnreachableError | undefined;
     for (const model of cascadeFor(provider)) {
-      const facts = await askModel(lead, model, callDeps, !gigachat, provider);
-      if (facts) return { facts, model };
+      try {
+        const answer = await askModel(lead, model, callDeps, !gigachat, provider);
+        if (answer) return answer;
+        permanent = true;
+      } catch (error) {
+        if (error instanceof ExtractStoppedError || error instanceof GigachatBusyError) throw error;
+        // A timeout, network or 5xx failure on the primary: try the next model in the cascade.
+        if (error instanceof ExtractUnreachableError) {
+          unreachable = error;
+          continue;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        deps.logger.warn('model extraction request failed', { model, error: message });
+        unreachable = new ExtractUnreachableError(message);
+      }
     }
+    if (unreachable && !permanent) throw unreachable;
     return undefined;
   };
   try {

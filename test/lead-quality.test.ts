@@ -137,6 +137,7 @@ describe('lead card blocks', () => {
       },
       version: 'test',
       indexEnv: DEFAULT_TTL_ENV,
+      now: new Date(NOW),
       similar: [card({ id: 'old', title: 'Похожий заказ' })],
     });
     expect(html).toContain(ru.atAGlance);
