@@ -1,6 +1,7 @@
 import type { Store } from '../core/store.ts';
 import { normalizeWhitespace, stripFormBoilerplate, stripHtml } from '../core/text.ts';
 import type { Env, Logger } from '../core/types.ts';
+import type { KeenableClient } from '../net/keenable.ts';
 import { checkRobots } from '../net/robots.ts';
 import { extractPageFacts, hasFacts, isType, jsonLdObjects } from '../research/facts.ts';
 import { factsFill, fetchPage } from './liveness.ts';
@@ -35,6 +36,19 @@ export interface EnrichDeps {
   logger: Logger;
   fetchImpl: typeof fetch;
   pauseMs?: number;
+  /** Opt-in Keenable client used as a cached-Markdown fallback when direct HTTP returns no vacancy text. */
+  keenable?: KeenableClient;
+}
+
+/** Cleans Keenable-returned Markdown into plain vacancy text suitable for lead enrichment. */
+export function markdownVacancyText(markdown: string): string | undefined {
+  const cleaned = markdown
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^[#>*\-\s]+/gm, '')
+    .replace(/`{1,3}/g, '');
+  const text = stripFormBoilerplate(normalizeWhitespace(cleaned));
+  return text.length >= 100 ? text.slice(0, MAX_TEXT) : undefined;
 }
 
 /** The vacancy text of a page, with its paragraphs and lists. */
@@ -51,12 +65,14 @@ export function pageVacancyText(html: string): string | undefined {
   return text.length >= 100 ? text.slice(0, MAX_TEXT) : undefined;
 }
 
-export async function runEnrichment(deps: EnrichDeps, limit: number): Promise<{ checked: number; filled: number }> {
-  const summary = { checked: 0, filled: 0 };
+export async function runEnrichment(deps: EnrichDeps, limit: number): Promise<{ checked: number; filled: number; fallbackFilled?: number }> {
+  const summary: { checked: number; filled: number; fallbackFilled?: number } = { checked: 0, filled: 0 };
   const { store, env } = deps;
   if (!store.listLeadsToEnrich || !store.saveLeadEnrichment) return summary;
   const pause = deps.pauseMs ?? PAUSE_MS;
   const fetchDeps = { fetchImpl: deps.fetchImpl, userAgent: env.RADAR_USER_AGENT, timeoutMs: env.RADAR_HTTP_TIMEOUT_MS };
+  const fallbackCandidates: Array<{ id: string; url: string; text: string }> = [];
+
   for (const [i, lead] of (await store.listLeadsToEnrich(limit, ENRICH_HOSTS, SHORT_TEXT)).entries()) {
     if (i > 0 && pause) await new Promise((resolve) => setTimeout(resolve, pause));
     summary.checked++;
@@ -73,6 +89,8 @@ export async function runEnrichment(deps: EnrichDeps, limit: number): Promise<{ 
         summary.filled++;
         const facts = extractPageFacts(page.body);
         if (hasFacts(facts) && store.saveLeadFacts) await store.saveLeadFacts(lead.id, facts, factsFill(facts, 'job'));
+      } else if (deps.keenable?.canSpend(1) && page.status !== 404 && page.status !== 410) {
+        fallbackCandidates.push(lead);
       } else {
         await store.saveLeadEnrichment(lead.id);
       }
@@ -81,5 +99,34 @@ export async function runEnrichment(deps: EnrichDeps, limit: number): Promise<{ 
       deps.logger.warn('page not read', { error: error instanceof Error ? error.message : String(error) });
     }
   }
+
+  if (fallbackCandidates.length > 0 && deps.keenable) {
+    try {
+      const pages = await deps.keenable.fetchPages(fallbackCandidates.map((l) => l.url));
+      const byUrl = new Map(pages.map((p) => [p.url, p]));
+      let fallbackFilled = 0;
+      for (const lead of fallbackCandidates) {
+        const fetched = byUrl.get(lead.url);
+        if (fetched?.error?.status === 429) {
+          // Temporary budget/rate pause: leave lead unmarked for a later round.
+          continue;
+        }
+        const mdText = fetched && !fetched.error && typeof fetched.content === 'string'
+          ? markdownVacancyText(fetched.content)
+          : undefined;
+        if (mdText) {
+          await store.saveLeadEnrichment(lead.id, `${lead.text}\n\n${mdText}`.slice(0, MAX_TEXT));
+          summary.filled++;
+          fallbackFilled++;
+        } else {
+          await store.saveLeadEnrichment(lead.id);
+        }
+      }
+      if (fallbackFilled > 0) summary.fallbackFilled = fallbackFilled;
+    } catch (error) {
+      deps.logger.warn('keenable enrich fallback failed', { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   return summary;
 }

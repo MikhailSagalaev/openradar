@@ -96,6 +96,16 @@ const envSchema = z.object({
   GIGACHAT_SCOPE: z.string().default('GIGACHAT_API_PERS'),
   GIGACHAT_BASE_URL: z.string().url().default('https://gigachat.devices.sberbank.ru/api/v1'),
   GIGACHAT_OAUTH_URL: z.string().url().default('https://ngw.devices.sberbank.ru:9443/api/v2/oauth'),
+  // Agnes AI: a free OpenAI-compatible extraction reserve. With the key set it joins the pool
+  // after RADAR_EXTRACT_PROVIDERS and OPENAI_*, before GigaChat; it paces itself (see providers.ts).
+  AGNES_API_KEY: optionalString,
+  AGNES_BASE_URL: z.string().url().default('https://apihub.agnes-ai.com/v1'),
+  AGNES_MODEL: z.string().default('agnes-3.0-flash'),
+  // Opt-in Keenable integration (plan 023): live X-Ray lookup, Live Monitors webhook, enrich fallback.
+  KEENABLE_API_KEY: optionalString,
+  KEENABLE_BASE_URL: z.string().url().default('https://api.keenable.ai'),
+  KEENABLE_DAILY_CREDITS: z.coerce.number().int().nonnegative().default(2000),
+  KEENABLE_WEBHOOK_SECRET: optionalString,
   TELEGRAM_BOT_TOKEN: optionalString,
   TELEGRAM_CHAT_ID: optionalString,
   RADAR_ADMIN_CHAT_ID: optionalString,

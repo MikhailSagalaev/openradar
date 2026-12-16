@@ -12,7 +12,7 @@ import { stripInvisible } from '../core/text.ts';
 import { isEmptyFilter, savedFiltersFrom, type SavedFilters } from '../core/subscriptions.ts';
 import type { LeadSort, ListLeadsOptions } from '../core/store.ts';
 import { rubToUsd } from '../core/salary.ts';
-import { buildXRayResult } from '../core/xray.ts';
+import { buildXRayResult, type XRayLiveResult, type XRayPlatform, type XRayTarget } from '../core/xray.ts';
 import { computeInsights, estimateMarket } from '../core/market.ts';
 import { VERSION } from '../version.ts';
 import type { Lead, LeadType } from '../core/types.ts';
@@ -47,6 +47,8 @@ export interface McpBackend {
   getResearchReport?(options?: { period?: string; role?: string; section?: "all" | "econometrics" | "gigs" }): Promise<unknown>;
   /** Retrieve the daily openradar panel index (/research/index.json) for Russian-language and International panels. */
   getResearchIndex?(options?: { scope?: "all" | "ru" | "intl" }): Promise<unknown>;
+  /** Optional live X-Ray web lookup backed by Keenable when KEENABLE_API_KEY is configured. */
+  searchXRay?(target: XRayTarget, options?: { platforms?: XRayPlatform[]; maxPerPlatform?: number }): Promise<XRayLiveResult>;
 }
 
 /** MCP tool annotations (2025-06-18): clients use these to decide when to ask for confirmation. */
@@ -223,13 +225,20 @@ const MCP_TOOL_DEFINITIONS: McpTool[] = [
     name: 'xray_generate_dorks',
     description:
       'Generate targeted Boolean search queries (Google Dorks) to locate engineering leaders, team leads, ' +
-      'and hiring managers for a specific company and role across LinkedIn, Telegram, Habr, and GitHub.',
+      'and hiring managers for a specific company and role across LinkedIn, Telegram, Habr, and GitHub. ' +
+      'Pass live=true to execute the search via Keenable when configured on the server and get real profile URLs/snippets.',
     inputSchema: {
       type: 'object',
       properties: {
         company: { type: 'string', description: 'Company name, e.g. "Ozon", "Skyeng", "Acme"' },
         role: { type: 'string', description: 'Role or job title, e.g. "Senior Go Developer", "DevOps Engineer"' },
         skills: { type: 'array', items: { type: 'string' }, description: 'Relevant tech skills, e.g. ["Go", "Kafka"]' },
+        live: { type: 'boolean', description: 'When true and Keenable is configured, run live web search and return matched URLs alongside the dorks.' },
+        platforms: {
+          type: 'array',
+          items: { type: 'string', enum: ['linkedin', 'telegram', 'habr', 'github', 'team'] },
+          description: 'Optional subset of platforms for live lookup (default: linkedin, github, team).',
+        },
       },
       required: ['company'],
     },
@@ -671,6 +680,24 @@ export async function handleMcpRequest(req: McpRequest, backend: McpBackend, opt
       if (!company) return fail(id, -32602, 'Company name is required');
       const role = typeof args.role === 'string' ? args.role : undefined;
       const skills = Array.isArray(args.skills) ? args.skills.map(String) : undefined;
+      const live = args.live === true;
+      const validPlatforms = new Set<XRayPlatform>(['linkedin', 'telegram', 'habr', 'github', 'team']);
+      const platforms = Array.isArray(args.platforms)
+        ? args.platforms.map(String).filter((p): p is XRayPlatform => validPlatforms.has(p as XRayPlatform))
+        : undefined;
+      if (live) {
+        if (backend.searchXRay) {
+          const liveResult = await backend.searchXRay({ company, role, skills }, { platforms: platforms?.length ? platforms : undefined });
+          if (!liveResult.cleanCompany) return fail(id, -32602, `«${company}» is a channel or a placeholder, not an employer`);
+          return text(id, liveResult);
+        }
+        const fallback = buildXRayResult({ company, role, skills });
+        if (!fallback.cleanCompany) return fail(id, -32602, `«${company}» is a channel or a placeholder, not an employer`);
+        return text(id, {
+          ...fallback,
+          live: { enabled: false, reason: 'keenable_not_configured', platformsQueried: [], hits: [] },
+        });
+      }
       const result = buildXRayResult({ company, role, skills });
       if (!result.cleanCompany) return fail(id, -32602, `«${company}» is a channel or a placeholder, not an employer`);
       return text(id, result);

@@ -53,6 +53,9 @@ import { robotsFor } from '../pipeline/robots-audit.ts';
 import { feedQuery, isEmptyFilter, MAX_SUBSCRIPTIONS_PER_USER, newWebhookSecret, savedFiltersFrom, subscriptionName, type SavedFilters, type SubscriptionRecord } from '../core/subscriptions.ts';
 import { runTelegramPolling, setupSubscriptionBot, type SubscriptionDeps } from '../pipeline/subscriptions.ts';
 import { computeSalaryMedians, SALARY_FLOOR_RUB, SALARY_MEDIAN_MIN_SAMPLE, setSalaryMedians } from '../core/salary-sanity.ts';
+import { buildXRayResult, runLiveXRay, XRayLiveCache, type XRayPlatform } from '../core/xray.ts';
+import { verifyKeenableWebhookSignature } from '../net/keenable.ts';
+import { parseKeenableWebhookEvent, WebhookDedupeCache } from '../sources/keenable-monitor.ts';
 import { renderIndexPage } from '../research/index-page.ts';
 import { renderIndexPageEn, renderMethodologyPageEn, renderReportPageEn } from '../research/pages-en.ts';
 import {
@@ -1142,6 +1145,8 @@ export async function startSubscriptionBot(runtime: Runtime, signal: AbortSignal
 
 export function createApp(runtime: Runtime): Hono {
   const app = new Hono();
+  const xrayCache = new XRayLiveCache();
+  const keenableWebhookDedupe = new WebhookDedupeCache();
   setPublicBaseUrl(runtime.env.RADAR_PUBLIC_URL);
   configureRateLimit({ trustProxy: runtime.env.RADAR_TRUSTED_PROXY === true });
 
@@ -1217,6 +1222,7 @@ export function createApp(runtime: Runtime): Hono {
       const isIngest =
         c.req.path.startsWith('/api/ingest') ||
         c.req.path.startsWith('/api/v2/ingest') ||
+        c.req.path.startsWith('/api/webhooks/keenable/') ||
         c.req.path === '/v2/events' ||
         c.req.path === '/api/submit' ||
         c.req.path === '/mcp';
@@ -3246,6 +3252,9 @@ ${jsonForScript({
         const lead = await runtime.store.getLead(id);
         return lead && viewerCanSeeLead(viewer, lead, runtime.access) ? projectContacts(lead, viewer) : null;
       },
+      searchXRay: runtime.keenable
+        ? (target, opts) => runLiveXRay(target, runtime.keenable, { ...opts, cache: xrayCache })
+        : undefined,
       submitLead: async (args) => {
         if (!agent) {
           throw new Error('Submitting leads via MCP requires a personal agent token (Authorization: Bearer mcp_...)');
@@ -3388,6 +3397,109 @@ ${jsonForScript({
       outcomes.push(await ingestRawLead(raw, source, deps(runtime)));
     }
     return c.json({ sourceId: source.id, accepted: outcomes.length, outcomes });
+  });
+
+  // X-Ray decision-maker search: deterministic dorks always, plus opt-in live Keenable lookup (?live=1).
+  app.get('/api/xray', rateLimit({ windowMs: 60_000, max: 30 }), async (c) => {
+    const company = (c.req.query('company') ?? '').trim();
+    if (!company) return c.json({ error: 'company_required' }, 400);
+    const role = (c.req.query('role') ?? '').trim() || undefined;
+    const skillsRaw = (c.req.query('skills') ?? '').trim();
+    const skills = skillsRaw ? skillsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const liveParam = (c.req.query('live') ?? '').trim().toLowerCase();
+    const wantLive = liveParam === '1' || liveParam === 'true' || liveParam === 'yes';
+
+    if (wantLive) {
+      const validPlatforms = new Set<XRayPlatform>(['linkedin', 'telegram', 'habr', 'github', 'team']);
+      const platformsRaw = (c.req.query('platforms') ?? '').trim();
+      const platforms = platformsRaw
+        ? platformsRaw.split(',').map((p) => p.trim()).filter((p): p is XRayPlatform => validPlatforms.has(p as XRayPlatform))
+        : undefined;
+      const result = await runLiveXRay(
+        { company, role, skills },
+        runtime.keenable,
+        { platforms: platforms?.length ? platforms : undefined, cache: xrayCache },
+      );
+      if (!result.cleanCompany) return c.json({ error: 'invalid_company' }, 400);
+      return c.json(result);
+    }
+
+    const result = buildXRayResult({ company, role, skills });
+    if (!result.cleanCompany) return c.json({ error: 'invalid_company' }, 400);
+    return c.json(result);
+  });
+
+  // Keenable Live Monitors webhook receiver (Standard Webhooks HMAC-SHA256 verification).
+  app.post('/api/webhooks/keenable/:sourceId', rateLimit({ windowMs: 60_000, max: 120 }), async (c) => {
+    const source = await runtime.store.getSource(c.req.param('sourceId') as string);
+    if (!source) return c.json({ error: 'not_found' }, 404);
+
+    const secret =
+      (typeof source.config.webhookSecret === 'string' && source.config.webhookSecret.trim()) ||
+      runtime.env.KEENABLE_WEBHOOK_SECRET?.trim() ||
+      '';
+    if (!secret) {
+      return c.json({ error: 'webhook_secret_not_configured' }, 503);
+    }
+
+    const rawBody = Buffer.from(await c.req.arrayBuffer());
+    const webhookId = c.req.header('webhook-id') ?? '';
+    const webhookTimestamp = c.req.header('webhook-timestamp') ?? '';
+    const webhookSignature = c.req.header('webhook-signature') ?? '';
+
+    const sig = verifyKeenableWebhookSignature(
+      rawBody,
+      { id: webhookId, timestamp: webhookTimestamp, signature: webhookSignature },
+      secret,
+    );
+    if (!sig.ok) {
+      runtime.logger.warn('keenable webhook rejected', { sourceId: source.id, reason: sig.reason });
+      return c.json({ error: 'invalid_signature', reason: sig.reason }, 400);
+    }
+
+    if (keenableWebhookDedupe.hasOrRecord(webhookId)) {
+      return c.json({ ok: true, duplicateEvent: true, eventId: webhookId });
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      return c.json({ error: 'invalid_json' }, 400);
+    }
+
+    const defaultType =
+      source.config.leadType === 'gig' ? 'gig' : source.config.leadType === 'job' ? 'job' : undefined;
+    const delivery = parseKeenableWebhookEvent(parsedJson, source.id, { defaultType });
+    if (!delivery) return c.json({ error: 'invalid_event' }, 400);
+
+    if (delivery.eventType !== 'monitor.delivered') {
+      runtime.logger.info('keenable monitor lifecycle event', {
+        sourceId: source.id,
+        type: delivery.eventType,
+        monitorId: delivery.monitorId,
+        pausedReason: delivery.pausedReason,
+      });
+      return c.json({ ok: true, ignored: delivery.eventType, monitorId: delivery.monitorId });
+    }
+
+    const outcomes: Array<{ status: string; leadId?: string; reasons: string[] }> = [];
+    for (const rawLead of delivery.leads) {
+      const outcome = await ingestRawLead(rawLead, source, deps(runtime));
+      outcomes.push({ status: outcome.status, leadId: outcome.lead?.id, reasons: outcome.reasons ?? [] });
+    }
+    const count = (status: string) => outcomes.filter((o) => o.status === status).length;
+    return c.json({
+      ok: true,
+      sourceId: source.id,
+      eventId: delivery.eventId ?? webhookId,
+      monitorId: delivery.monitorId,
+      deliveryId: delivery.deliveryId,
+      received: delivery.leads.length,
+      accepted: outcomes.length - count('duplicate') - count('rejected'),
+      duplicate: count('duplicate'),
+      rejected: count('rejected'),
+    });
   });
 
   // radar/2 observations (docs/PROTOCOL.md): JSON array, {"observations": [...]} or NDJSON.

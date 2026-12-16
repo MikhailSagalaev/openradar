@@ -7,6 +7,7 @@
  */
 
 import { isOutletName } from './company.ts';
+import type { KeenableClient } from '../net/keenable.ts';
 
 export interface XRayTarget {
   company: string;
@@ -34,6 +35,79 @@ export interface XRayResult {
   personas: string[];
   dorks: XRayDork[];
   outreachTemplate: string;
+}
+
+export interface XRayLiveHit {
+  platform: XRayPlatform;
+  title: string;
+  url: string;
+  snippet?: string;
+  publishedAt?: string;
+}
+
+export interface XRayLiveSummary {
+  enabled: boolean;
+  cached?: boolean;
+  reason?: string;
+  platformsQueried: XRayPlatform[];
+  hits: XRayLiveHit[];
+}
+
+export interface XRayLiveResult extends XRayResult {
+  live: XRayLiveSummary;
+}
+
+export interface LiveXRayOptions {
+  platforms?: XRayPlatform[];
+  maxPerPlatform?: number;
+  cache?: XRayLiveCache;
+  now?: () => number;
+}
+
+const DEFAULT_LIVE_PLATFORMS: XRayPlatform[] = ['linkedin', 'github', 'team'];
+const XRAY_CACHE_TTL_MS = 48 * 60 * 60 * 1000;
+const XRAY_CACHE_MAX_ENTRIES = 500;
+
+interface CacheEntry {
+  expiresAt: number;
+  platformsQueried: XRayPlatform[];
+  hits: XRayLiveHit[];
+}
+
+/** Bounded in-memory TTL cache so repeated live X-Ray requests for the same company don't re-spend credits. */
+export class XRayLiveCache {
+  private readonly entries = new Map<string, CacheEntry>();
+
+  constructor(
+    private readonly ttlMs: number = XRAY_CACHE_TTL_MS,
+    private readonly maxEntries: number = XRAY_CACHE_MAX_ENTRIES,
+  ) {}
+
+  get(key: string, nowMs: number = Date.now()): CacheEntry | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (nowMs >= entry.expiresAt) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    return entry;
+  }
+
+  set(key: string, value: { platformsQueried: XRayPlatform[]; hits: XRayLiveHit[] }, nowMs: number = Date.now()): void {
+    if (this.entries.size >= this.maxEntries && !this.entries.has(key)) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+    this.entries.set(key, {
+      expiresAt: nowMs + this.ttlMs,
+      platformsQueried: value.platformsQueried,
+      hits: value.hits,
+    });
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
 }
 
 /**
@@ -325,5 +399,125 @@ export function buildXRayResult(target: XRayTarget): XRayResult {
     personas,
     dorks,
     outreachTemplate: buildOutreachTemplate(cleanCompany || 'компанию', target.role),
+  };
+}
+
+function normalizeHitUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    parsed.hash = '';
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (key.toLowerCase().startsWith('utm_')) parsed.searchParams.delete(key);
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return raw.trim();
+  }
+}
+
+/**
+ * Runs live X-Ray search queries via an opt-in KeenableClient on top of buildXRayResult.
+ * Gracefully degrades to static dorks when Keenable is not configured or its daily budget is spent.
+ */
+export async function runLiveXRay(
+  target: XRayTarget,
+  client?: KeenableClient,
+  options: LiveXRayOptions = {},
+): Promise<XRayLiveResult> {
+  const base = buildXRayResult(target);
+  if (!base.cleanCompany) {
+    return {
+      ...base,
+      live: { enabled: false, reason: 'invalid_company', platformsQueried: [], hits: [] },
+    };
+  }
+  if (!client) {
+    return {
+      ...base,
+      live: { enabled: false, reason: 'keenable_not_configured', platformsQueried: [], hits: [] },
+    };
+  }
+
+  const wanted = (options.platforms?.length ? options.platforms : DEFAULT_LIVE_PLATFORMS).filter(
+    (p, idx, arr) => arr.indexOf(p) === idx,
+  );
+  const nowMs = (options.now ?? (() => Date.now()))();
+  const cacheKey = `${base.cleanCompany.toLowerCase()}|${base.roleCategory}|${wanted.join(',')}`;
+  const cached = options.cache?.get(cacheKey, nowMs);
+  if (cached) {
+    return {
+      ...base,
+      live: {
+        enabled: true,
+        cached: true,
+        platformsQueried: cached.platformsQueried,
+        hits: cached.hits,
+      },
+    };
+  }
+
+  if (!client.canSpend(1)) {
+    return {
+      ...base,
+      live: {
+        enabled: false,
+        reason: client.stats().parkReason ?? 'budget_exhausted',
+        platformsQueried: [],
+        hits: [],
+      },
+    };
+  }
+
+  const maxPerPlatform = Math.min(10, Math.max(1, options.maxPerPlatform ?? 5));
+  const dorkById = new Map(base.dorks.map((d) => [d.id, d]));
+  const seenUrls = new Set<string>();
+  const hits: XRayLiveHit[] = [];
+  const queried: XRayPlatform[] = [];
+  let stopReason: string | undefined;
+
+  for (const platform of wanted) {
+    const dork = dorkById.get(platform);
+    if (!dork) continue;
+    if (!client.canSpend(1)) {
+      stopReason = client.stats().parkReason ?? 'budget_exhausted';
+      break;
+    }
+    try {
+      const resp = await client.search(dork.query, {
+        maxResults: maxPerPlatform,
+        snippetMaxLength: 280,
+      });
+      queried.push(platform);
+      for (const item of resp.results) {
+        const norm = normalizeHitUrl(item.url);
+        if (!norm || seenUrls.has(norm)) continue;
+        seenUrls.add(norm);
+        hits.push({
+          platform,
+          title: item.title,
+          url: item.url,
+          snippet: item.snippet,
+          publishedAt: item.published_at,
+        });
+      }
+    } catch (error) {
+      stopReason = error instanceof Error ? error.message : String(error);
+      break;
+    }
+  }
+
+  if (queried.length > 0 && !stopReason) {
+    options.cache?.set(cacheKey, { platformsQueried: queried, hits }, nowMs);
+  }
+
+  return {
+    ...base,
+    live: {
+      enabled: queried.length > 0,
+      cached: false,
+      ...(stopReason ? { reason: stopReason } : {}),
+      platformsQueried: queried,
+      hits,
+    },
   };
 }
