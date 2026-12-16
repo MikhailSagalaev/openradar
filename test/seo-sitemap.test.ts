@@ -55,6 +55,24 @@ function lead(id: string, over: Partial<Lead> = {}): Lead {
 }
 
 describe('sitemap index', () => {
+  it('splits employer pages into their own sitemap and keeps them out of static.xml', () => {
+    const bundle = assembleSitemaps({
+      baseUrl: 'https://openradar.fun',
+      env,
+      now: new Date(NOW),
+      leads: [],
+      extraPaths: ['/employers'],
+      employerPaths: ['/employers/acme', '/employers/globex'],
+    });
+    expect(sitemapIndexIssues(bundle.indexXml)).toEqual([]);
+    expect(bundle.staticXml).toContain('<loc>https://openradar.fun/employers</loc>');
+    expect(bundle.staticXml).not.toContain('/employers/acme');
+    const employers = bundle.files.get('employers.xml') ?? '';
+    expect(employers).toContain('<loc>https://openradar.fun/employers/acme</loc>');
+    expect(employers).toContain('<loc>https://openradar.fun/employers/globex</loc>');
+    expect(bundle.indexXml).toContain('<loc>https://openradar.fun/sitemaps/employers.xml</loc>');
+  });
+
   it('lists only indexable leads and leaves out closed, expired and /review', () => {
     const bundle = assembleSitemaps({
       baseUrl: 'https://openradar.fun',
@@ -135,7 +153,7 @@ describe('sitemap index', () => {
     // `keep` has an employer and a city only. The gate is off so the test checks the week file, not the default of 3.
     const runtime = makeTestRuntime({ RADAR_PUBLIC_READ: true, RADAR_TIER_DELAYS: 'guest=0', RADAR_INDEXABLE_MIN_QUALITY: 0 });
     const source = await runtime.store.createSource({ kind: 'rss', title: 'Feed', config: {} });
-    const created = new Date(NOW).toISOString();
+    const created = new Date(Date.now() - 60_000).toISOString();
     await runtime.store.insertLead(lead('keep', {
       sourceId: source.id,
       createdAt: created,
@@ -145,7 +163,7 @@ describe('sitemap index', () => {
     await runtime.store.insertLead(lead('stale', {
       sourceId: source.id,
       type: 'gig',
-      createdAt: new Date(NOW - 20 * 86_400_000).toISOString(),
+      createdAt: new Date(Date.now() - 20 * 86_400_000).toISOString(),
       company: 'Acme',
     }));
     const app = createApp(runtime);
@@ -416,7 +434,7 @@ describe('JobPosting', () => {
     const posting = explainJobPosting(located, { env, now: NOW }).posting;
     expect(posting?.jobLocationType).toBe('TELECOMMUTE');
     expect(posting?.applicantLocationRequirements).toEqual({ '@type': 'Country', name: 'DE' });
-    const locatedHtml = renderLeadPage({ lead: located, version: 'test', indexEnv: env });
+    const locatedHtml = renderLeadPage({ lead: located, version: 'test', indexEnv: env, now: new Date(NOW) });
     expect(locatedHtml).toContain('"jobLocationType": "TELECOMMUTE"');
     expect(locatedHtml).toContain('"name": "DE"');
     expect(locatedHtml).not.toContain('Unknown');

@@ -2584,18 +2584,28 @@ export interface SitemapBundle {
   files: Map<string, string>;
 }
 
-/** Index plus the static urlset plus one urlset per week. Only `isIndexable` leads are listed. */
+/**
+ * Index plus the static urlset, an optional employers urlset and one urlset per week.
+ * Only `isIndexable` leads are listed.
+ */
 export function assembleSitemaps(input: {
   baseUrl: string;
   leads: SitemapLeadRef[];
   extraPaths?: string[];
+  /** Individual `/employers/<key>` pages; split out so the static file stays small. */
+  employerPaths?: string[];
   env: TtlEnv;
   policy?: AccessPolicy;
   now?: Date;
 }): SitemapBundle {
   const now = input.now ?? new Date();
+  const today = now.toISOString().slice(0, 10);
   const staticXml = renderSitemapXml(input.baseUrl, now, input.extraPaths ?? []);
   const staticLastmod = [...staticXml.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((match) => match[1] ?? '');
+  const employerPaths = (input.employerPaths ?? []).filter((path) => path.startsWith('/'));
+  const employerXml = employerPaths.length
+    ? renderUrlset(employerPaths.map((path) => ({ loc: `${input.baseUrl}${path}`, priority: '0.6', lastmod: today })))
+    : '';
   const indexable = input.leads.filter((lead) => isIndexable(lead, input.env, input.policy ?? NODE_INDEX_POLICY, now.getTime()));
   // Newest first: the cap keeps what Google can actually crawl this month, not the archive.
   const listed = SITEMAP_MAX_LEADS > 0
@@ -2610,6 +2620,10 @@ export function assembleSitemaps(input: {
     loc: `${input.baseUrl}/sitemaps/static.xml`,
     lastmod: staticLastmod.length ? maxLastmod(staticLastmod) : w3cDateTime(now.getTime()),
   }];
+  if (employerXml) {
+    files.set('employers.xml', employerXml);
+    entries.push({ loc: `${input.baseUrl}/sitemaps/employers.xml`, lastmod: today });
+  }
   for (const file of leadFiles) {
     files.set(file.file, file.xml);
     entries.push({ loc: `${input.baseUrl}/sitemaps/${file.file}`, lastmod: file.lastmod });

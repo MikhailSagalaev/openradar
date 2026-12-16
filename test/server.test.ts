@@ -1759,7 +1759,7 @@ describe('http server', () => {
         expect(body, path).toContain('Python bot');
         expect(body, path).not.toContain('Write a review');
       }
-      expect((await app.request('/leads/lead-rejected')).status).toBe(404);
+      expect((await app.request('/leads/lead-rejected')).status).toBe(410);
 
       const sessionId = await makeAdminSession(runtime);
       const admin = await (await app.request('/?language=all', { headers: { cookie: `radar_session=${sessionId}` } })).text();

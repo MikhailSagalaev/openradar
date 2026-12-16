@@ -3214,6 +3214,16 @@ export function renderLeadsPage(data: LeadsPageData): string {
       ];
 
   const filters: FeedFilters = data.filters ?? { sort: 'new', remote: false };
+  // Filter and search URLs are combinations of the same feed: they canonicalise to the
+  // clean page and must not enter the index as separate thin pages. Type tabs and pagination
+  // keep their normal indexable canonical.
+  const hasNarrowingQuery =
+    Boolean(query) ||
+    Boolean(status) ||
+    Boolean(filters.skill || filters.direction || filters.grade || filters.budgetRub || filters.remote || filters.it) ||
+    (filters.language !== undefined && filters.language !== filters.defaultLanguage) ||
+    filters.sort !== (filters.defaultSort ?? 'new');
+  const robotsMeta = hasNarrowingQuery ? '<meta name="robots" content="noindex, follow">' : '';
   const popular = data.popularSkills ?? [];
   // One builder for every link on the page, so switching a tab keeps the search and filters.
   const hrefWith = (overrides: Record<string, string | undefined>, base = '/'): string => {
@@ -3873,6 +3883,7 @@ ${POLL_SCRIPT}
     auth: data.auth,
     lang,
     head: `<link rel="canonical" href="${escapeHtml(pageCanonical)}">
+${robotsMeta}
 <meta name="description" content="${escapeHtml(metaDesc)}">
 <meta property="og:description" content="${escapeHtml(metaDesc)}">
 <meta property="og:url" content="${escapeHtml(pageCanonical)}">
