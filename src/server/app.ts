@@ -229,6 +229,11 @@ function currentUser(c: Context, runtime: Runtime): Promise<UserRecord | undefin
 
 /** A lead card that does not exist (or is not visible): the cached renderer signals 404 with it. */
 class LeadCardNotFound extends Error {}
+/**
+ * A lead card that exists but is permanently removed from the public site (hidden or
+ * rejected): 410 tells a crawler to drop the URL, while a 404 invites it back.
+ */
+class LeadCardGone extends Error {}
 
 /**
  * A lead id is a UUID or a short source-derived slug. Anything else ("null", "undefined") is a
@@ -2766,8 +2771,13 @@ ${jsonForScript({
     const anonymous = viewer.tier === 'guest' && !getCookie(c, 'radar_session') && !shareToken;
     const renderCard = async (): Promise<string> => {
       const stored = await runtime.store.getLead(id);
+      if (!stored) throw new LeadCardNotFound();
       // Whoever brought a lead, or a holder of its signed share link, sees it before the tier delay.
-      if (!stored || !(isSharedLeadLink(stored, shareToken, runtime.env) || viewerCanSeeLead(viewer, stored, runtime.access) || await broughtBy(viewer, stored.id))) {
+      if (!(isSharedLeadLink(stored, shareToken, runtime.env) || viewerCanSeeLead(viewer, stored, runtime.access) || await broughtBy(viewer, stored.id))) {
+        const state = stored.state ?? 'active';
+        if ((state !== 'active' && state !== 'closed') || stored.status === 'rejected') {
+          throw new LeadCardGone();
+        }
         throw new LeadCardNotFound();
       }
       const lead = projectContacts(stored, viewer);
@@ -2816,6 +2826,9 @@ ${jsonForScript({
       c.header('Vary', 'Cookie, Accept-Language');
       return c.html(html);
     } catch (err) {
+      if (err instanceof LeadCardGone) {
+        return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 410);
+      }
       if (err instanceof LeadCardNotFound) {
         return c.html(renderNotFound(VERSION, lang, await getAuthDisplay(c, runtime)), 404);
       }
@@ -4099,6 +4112,7 @@ ${jsonForScript({
     now: Date;
     leads: Awaited<ReturnType<NonNullable<Runtime['store']['listLeadsForSitemap']>>>;
     extraPaths: string[];
+    employerPaths: string[];
   }
   const sitemapCache = new WeakMap<object, SitemapData>();
   let sitemapInflight: Promise<SitemapData> | null = null;
@@ -4141,8 +4155,9 @@ ${jsonForScript({
       // Both the old cap of 500 and the earlier 5 000 left part of that tail unreachable, so the
       // limit sits above the measured count; the query itself is the real bound.
       const employers = runtime.env.RADAR_PUBLIC_READ ? ((await runtime.store.listEmployers?.({ limit: 15000, minPosts: 3 })) ?? []) : [];
-      const employerPaths = runtime.env.RADAR_PUBLIC_READ ? ['/employers', ...employers.map((e) => employerPath(e.key))] : [];
-      const data: SitemapData = { at: Date.now(), now, leads, extraPaths: [...roles, ...employerPaths] };
+      const employerPaths = runtime.env.RADAR_PUBLIC_READ ? employers.map((e) => employerPath(e.key)) : [];
+      const extraPaths = runtime.env.RADAR_PUBLIC_READ ? [...roles, '/employers'] : [];
+      const data: SitemapData = { at: Date.now(), now, leads, extraPaths, employerPaths };
       sitemapCache.set(runtime.store, data);
       return data;
     })().finally(() => {
@@ -4158,6 +4173,7 @@ ${jsonForScript({
       baseUrl,
       leads: data.leads,
       extraPaths: data.extraPaths,
+      employerPaths: data.employerPaths,
       env: runtime.env,
       policy: runtime.access,
       now: data.now,
@@ -4181,7 +4197,7 @@ ${jsonForScript({
 
   app.get('/sitemaps/:name', sitemapLimit, async (c) => {
     const name = c.req.param('name') ?? '';
-    if (!leadFileName.test(name)) return c.text('Not found', 404);
+    if (!leadFileName.test(name) && name !== 'employers.xml') return c.text('Not found', 404);
     const bundle = await sitemapFor(seoBaseUrl(c));
     const xml = bundle.files.get(name);
     if (!xml) return c.text('Not found', 404);

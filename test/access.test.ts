@@ -95,11 +95,11 @@ describe('radar/2 access tiers (hub mode)', () => {
     expect(page).toContain('plumber_boss');
   });
 
-  it('returns 404 for a lead still inside the viewer delay or hidden', async () => {
+  it('returns 404 for a lead inside the viewer delay and 410 for a hidden one', async () => {
     const runtime = await seedHub();
     const app = createApp(runtime);
     expect((await app.request('/leads/fresh-lead')).status).toBe(404);
-    expect((await app.request('/leads/hidden-lead')).status).toBe(404);
+    expect((await app.request('/leads/hidden-lead')).status).toBe(410);
     expect((await app.request('/leads/hidden-lead', { headers: { authorization: 'Bearer secret' } })).status).toBe(200);
   });
 

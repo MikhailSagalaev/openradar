@@ -93,15 +93,19 @@ describe('employer pages', () => {
     expect(await (await app.request('/employers')).text()).not.toContain('Иван Петров');
   });
 
-  it('puts employers with several vacancies into the sitemap', async () => {
+  it('puts employers with several vacancies into the employers sitemap', async () => {
     const { app } = await setup();
     const index = await (await app.request('/sitemap.xml')).text();
     expect(index).toContain('<sitemapindex');
-    const loc = index.match(/<loc>([^<]*\/sitemaps\/static\.xml)<\/loc>/)?.[1];
+    const loc = index.match(/<loc>([^<]*\/sitemaps\/employers\.xml)<\/loc>/)?.[1];
     expect(loc).toBeTruthy();
     const xml = await (await app.request(new URL(loc!).pathname)).text();
     expect(xml).toContain('/employers/riotgames');
     expect(xml).not.toContain('/employers/tiny');
+    const staticLoc = index.match(/<loc>([^<]*\/sitemaps\/static\.xml)<\/loc>/)?.[1];
+    const staticXml = await (await app.request(new URL(staticLoc!).pathname)).text();
+    expect(staticXml).toContain('/employers</loc>');
+    expect(staticXml).not.toContain('/employers/riotgames');
   });
 
   it('opens a company whose vacancies are all fresh or closed', async () => {

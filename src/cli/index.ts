@@ -32,6 +32,7 @@ import { runMigrations } from '../store/migrator.ts';
 import { VERSION } from '../version.ts';
 import { generateConnector } from './generator.ts';
 import { INDEXNOW_MAX_URLS, isValidIndexNowKey, submitIndexNow } from '../net/indexnow.ts';
+import { selectProxyUrl } from '../net/proxy.ts';
 
 const SOURCE_KINDS: SourceKind[] = ['rss', 'telegram', 'telegram-account', 'kwork', 'webhook', 'imap', 'trudvsem'];
 
@@ -173,20 +174,26 @@ function configSummary(source: SourceRecord): string {
  * when its first vacancy arrives and is not a new lead, so it needs its own announcement.
  */
 async function staticSitemapUrls(base: string): Promise<string[]> {
-  try {
-    const res = await fetch(`${base}/sitemaps/static.xml`, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) {
-      console.error(`Статический sitemap ответил HTTP ${res.status}: страницы не отправлены.`);
-      return [];
+  const urls: string[] = [];
+  for (const file of ['static.xml', 'employers.xml']) {
+    try {
+      const res = await fetch(`${base}/sitemaps/${file}`, { signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) {
+        if (file === 'static.xml' || res.status !== 404) {
+          console.error(`Статический sitemap ${file} ответил HTTP ${res.status}: страницы не отправлены.`);
+        }
+        continue;
+      }
+      const xml = await res.text();
+      for (const match of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+        const url = match[1]!.trim();
+        if (url.startsWith(`${base}/`)) urls.push(url);
+      }
+    } catch (err) {
+      console.error(`Статический sitemap ${file} недоступен: ${(err as Error).message}.`);
     }
-    const xml = await res.text();
-    return [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)]
-      .map((match) => match[1]!.trim())
-      .filter((url) => url.startsWith(`${base}/`));
-  } catch (err) {
-    console.error(`Статический sitemap недоступен: ${(err as Error).message}.`);
-    return [];
   }
+  return [...new Set(urls)];
 }
 
 async function withRuntime<T>(fn: (runtime: Runtime) => Promise<T> | T): Promise<T> {
@@ -352,7 +359,7 @@ function buildProgram(): Command {
     .option('--hours <n>', 'Window of freshly seen leads, in hours', '24')
     .option('--limit <n>', 'Maximum URLs to submit (IndexNow caps a batch at 10 000)', '5000')
     .option('--apply', 'Actually submit; without it the command only prints what would be sent')
-    .option('--pages', 'Also announce the catalogue, employer and research pages from /sitemaps/static.xml')
+    .option('--pages', 'Also announce the catalogue, employer and research pages from /sitemaps/static.xml and /sitemaps/employers.xml')
     .action(async (options: { hours: string; limit: string; apply?: boolean; pages?: boolean }) => {
       const env = loadEnv();
       const key = env.RADAR_INDEXNOW_KEY;
@@ -416,7 +423,7 @@ function buildProgram(): Command {
             siteUrl: base,
             key,
             urls: urls.slice(start, start + INDEXNOW_MAX_URLS),
-            proxyUrl: env.RADAR_PROXY_URL,
+            proxyUrl: selectProxyUrl(env.RADAR_PROXY_URL?.trim() ?? ''),
           });
           result = {
             ok: batch.ok,

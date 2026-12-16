@@ -200,6 +200,22 @@ describe('SEO catalog pages', () => {
     expect(html).toContain('https://openradar.fun/?q={search_term_string}');
   });
 
+  it('marks search and filter feed URLs noindex while keeping the plain feed indexable', () => {
+    const base = {
+      stats: { leads: 10, newLeads: 5, deliveredLeads: 5, rejectedLeads: 0, enabledSources: 2, sources: 2, last24h: 5 },
+      health: [],
+      leads: [],
+      query: '',
+      status: '',
+      version: 'test',
+    };
+    expect(renderLeadsPage(base)).not.toContain('noindex');
+    expect(renderLeadsPage({ ...base, query: 'python' })).toContain('<meta name="robots" content="noindex, follow">');
+    expect(renderLeadsPage({ ...base, type: 'job' })).not.toContain('noindex');
+    expect(renderLeadsPage({ ...base, filters: { sort: 'new', remote: true } })).toContain('<meta name="robots" content="noindex, follow">');
+    expect(renderLeadsPage({ ...base, filters: { sort: 'new', remote: true }, query: 'python' })).toContain('noindex, follow');
+  });
+
   it('renders JobPosting schema for gigs with CONTRACTOR and extracted company name', () => {
     const lead = {
       id: 'lead-test-123',
