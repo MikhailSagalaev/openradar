@@ -114,6 +114,7 @@ function pollDeps(runtime: Runtime): PollDeps {
     similar: runtime.similar,
     sources: runtime.sources,
     services: runtime.services,
+    keenable: runtime.keenable,
   };
 }
 
@@ -1493,11 +1494,16 @@ function buildProgram(): Command {
       // The stdio loop outlives this action: keep the runtime open until stdin closes.
       const runtime = await createRuntime();
       const { startMcpStdio } = await import('../mcp/server.ts');
+      const { runLiveXRay, XRayLiveCache } = await import('../core/xray.ts');
       const { liveReport, monthSnapshot } = await import('../research/service.ts');
       const { openradarIndex } = await import('../research/index.ts');
+      const xrayCache = new XRayLiveCache();
       await startMcpStdio({
         listLeads: (options) => runtime.store.listLeads(options),
         getLead: (id) => runtime.store.getLead(id),
+        searchXRay: runtime.keenable
+          ? (target, opts) => runLiveXRay(target, runtime.keenable, { ...opts, cache: xrayCache })
+          : undefined,
         getResearchReport: async (options) => {
           if (options?.period && /^\d{4}-\d{2}$/.test(options.period)) {
             return (await monthSnapshot(runtime.store, options.period)) ?? { error: `No snapshot found for period ${options.period}` };

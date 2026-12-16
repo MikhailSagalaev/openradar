@@ -11,6 +11,7 @@ import { MemoryStore } from './store/memory.ts';
 import { PostgresStore } from './store/postgres.ts';
 import { SimilarIndex } from './pipeline/similar.ts';
 import { ServiceMonitor } from './core/services.ts';
+import { createKeenableClient, type KeenableClient } from './net/keenable.ts';
 
 export interface Runtime {
   env: Env;
@@ -25,6 +26,8 @@ export interface Runtime {
   similar?: SimilarIndex;
   /** Tracks external services (SubQ, LLM extract, etc.) health and triggers alerts. */
   services?: ServiceMonitor;
+  /** Opt-in Keenable search/fetch/monitors client when KEENABLE_API_KEY is configured. */
+  keenable?: KeenableClient;
 }
 
 export interface RuntimeOverrides {
@@ -65,6 +68,9 @@ export async function createRuntime(env: Env = loadEnv(), overrides: RuntimeOver
   // cleanup self-heals via the 7-day prune; explicit deletes emit lead.deleted.
   leadEvents.on('lead.deleted', (id: string) => similar.remove(id));
 
+  const fetchImpl = overrides.fetchImpl ?? fetch;
+  const keenable = createKeenableClient(env, fetchImpl, logger);
+
   return {
     env,
     logger,
@@ -72,10 +78,11 @@ export async function createRuntime(env: Env = loadEnv(), overrides: RuntimeOver
     sources,
     sinks,
     classifier,
-    fetchImpl: overrides.fetchImpl ?? fetch,
+    fetchImpl,
     access: accessPolicyFromEnv(env),
     similar,
-    services: new ServiceMonitor({ env, fetchImpl: overrides.fetchImpl ?? fetch }),
+    services: new ServiceMonitor({ env, fetchImpl }),
+    keenable,
   };
 }
 

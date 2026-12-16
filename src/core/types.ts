@@ -91,6 +91,15 @@ export interface Env {
   GIGACHAT_SCOPE: string;
   GIGACHAT_BASE_URL: string;
   GIGACHAT_OAUTH_URL: string;
+  /** Agnes AI: a free OpenAI-compatible endpoint that joins the extraction pool as a reserve. */
+  AGNES_API_KEY?: string;
+  AGNES_BASE_URL: string;
+  AGNES_MODEL: string;
+  /** Opt-in Keenable search/fetch/monitors integration (plan 023). */
+  KEENABLE_API_KEY?: string;
+  KEENABLE_BASE_URL?: string;
+  KEENABLE_DAILY_CREDITS?: number;
+  KEENABLE_WEBHOOK_SECRET?: string;
   OPENAI_API_KEY?: string;
   OPENAI_BASE_URL: string;
   OPENAI_MODEL: string;

@@ -240,7 +240,16 @@ export class PollRunner {
     if (perHour <= 0 || this.enrichmentRunning || Date.now() < this.nextEnrichmentAt) return;
     this.nextEnrichmentAt = Date.now() + EXTRACTION_INTERVAL_MS;
     this.enrichmentRunning = true;
-    void runEnrichment({ store: this.deps.store, env, logger: this.deps.logger.child('enrich'), fetchImpl: this.deps.fetchImpl ?? fetch }, Math.max(1, Math.round(perHour / BATCHES_PER_HOUR)))
+    void runEnrichment(
+      {
+        store: this.deps.store,
+        env,
+        logger: this.deps.logger.child('enrich'),
+        fetchImpl: this.deps.fetchImpl ?? fetch,
+        keenable: this.deps.keenable,
+      },
+      Math.max(1, Math.round(perHour / BATCHES_PER_HOUR)),
+    )
       .then((summary) => {
         if (summary.checked) this.logger.info('pages read', { ...summary });
       })
