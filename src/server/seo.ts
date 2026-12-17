@@ -2357,6 +2357,10 @@ export function renderRobotsTxt(baseUrl: string): string {
   // it 943 times in a day with a lead page as the referer, and nginx answers 410. A Disallow
   // on a path that does not exist cannot hide content, and it stops the crawler spending its
   // budget on a URL only it knows about.
+  // /auth/ and /lang/ only answer with a 302 (OAuth start and language cookie switch). Crawlers
+  // follow the sign-in link rendered on filter pages and spend their budget on redirects that
+  // never return content: Meta-ExternalAgent and GPTBot asked for /auth/github?returnTo=... over
+  // 3 600 times in three days (nginx cache log, 15-17 Dec 2026). A Disallow hides nothing.
   const privateRoutes = `Disallow: /sources/new
 Disallow: /sources/catalog
 Disallow: /sources/*/edit
@@ -2364,6 +2368,8 @@ Disallow: /api
 Disallow: /admin
 Disallow: /me
 Disallow: /login
+Disallow: /auth/
+Disallow: /lang/
 Disallow: /submit
 Disallow: /leads/null`;
   const aiAgents = [
