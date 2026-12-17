@@ -168,6 +168,8 @@ describe('SEO catalog pages', () => {
     expect(robots).toContain('Disallow: /sources/new');
     expect(robots).toContain('Disallow: /sources/catalog');
     expect(robots).toContain('Disallow: /sources/*/edit');
+    expect(robots).toContain('Disallow: /auth/');
+    expect(robots).toContain('Disallow: /lang/');
     expect(robots).not.toMatch(/^Disallow: \/sources$/m);
 
     const leads = renderLeadSitemapXml('https://openradar.fun', [{ id: 'abc', createdAt: '2026-10-26T06:48:19.000Z' }]);
